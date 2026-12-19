@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pointage - Scan du totem</title>
-<!-- Page scan : VERSION v0.6.0-test. À publier sur GitHub sous le nom scan.html -->
+<!-- Page scan : VERSION v0.7.0-test. À publier sur GitHub sous le nom scan.html -->
 <style>
   body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #222; }
   .carte { background: #fff; border-radius: 10px; padding: 18px; max-width: 480px; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
@@ -20,7 +20,7 @@
 <div class="carte">
   <h1>Pointage</h1>
   <p>Entité : <b id="entite"></b><br>Salle : <b id="salle"></b></p>
-  <button id="btnEnvoyer">Envoyer ma position</button>
+  <button id="btnOuvrir">Ouvrir le formulaire</button>
   <div id="message"></div>
   <!-- Visible uniquement en mode test (?test=1) -->
   <div id="zoneTest"></div>
@@ -28,18 +28,20 @@
 
 <script>
   const URL_RECEPTEUR = 'https://script.google.com/macros/s/AKfycbzCrZYCazpfv_buKbNwlwzdeb0tX2zUPtvJvqfyWOoAVnXo5BJfKpESV3pICQEPBLW4/exec';
-  // Formulaire de test « TEST Pointage enseignants WT » (réponses dans l'onglet Réponses au formulaire 2)
-  const URL_FORMULAIRE = 'https://docs.google.com/forms/d/1-oRRmErzKRMKRzh_rjqCpaQ7lWOy1MVyw07SMAZSK58/viewform';
+
+  // Lien pré-rempli du formulaire de test (les __XXX__ sont remplacés par la page)
+  const LIEN_FORMULAIRE = 'https://docs.google.com/forms/d/e/1FAIpQLSdF_tWSunWbIiah8NXVG0O1gFZpfxqHbuXu6U6tfuLTujTg0w/viewform?usp=pp_url&entry.469364687=__SALLE__&entry.501575311=__ENTITE__&entry.1960019716=__LAT__&entry.1747549100=__LON__&entry.1945997185=__PREC__';
 
   const params = new URLSearchParams(location.search);
   const entite = params.get('entite') || '';
   const salle = params.get('salle') || '';
   const modeTest = params.get('test') === '1';
 
-  const btn = document.getElementById('btnEnvoyer');
+  const btn = document.getElementById('btnOuvrir');
   const msg = document.getElementById('message');
   const zoneTest = document.getElementById('zoneTest');
   let timerTest = null;
+  let position = null; // { lat, lon, prec } ou null
 
   document.getElementById('entite').textContent = entite;
   document.getElementById('salle').textContent = salle;
@@ -70,27 +72,44 @@
     });
   }
 
-  async function envoyerVerification(pos) {
-    const corps = {
-      action: 'verifier',
-      entite: entite,
-      salle: salle,
-      latitude: pos.coords.latitude,
-      longitude: pos.coords.longitude,
-      precision: Math.round(pos.coords.accuracy),
-      horodatage: new Date().toISOString()
-    };
-    const r = await fetch(URL_RECEPTEUR, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify(corps)
+  // Lecture dès l'ouverture de la page. Le clic sur le bouton attend cette lecture, sans bloquer.
+  const lecture = lireMeilleurGPS()
+    .then(p => {
+      position = {
+        lat: p.coords.latitude,
+        lon: p.coords.longitude,
+        prec: Math.round(p.coords.accuracy)
+      };
+      if (modeTest) testerDistance();
+      return position;
+    })
+    .catch(() => {
+      position = null;
+      return null;
     });
-    return r.json();
-  }
 
-  async function mesurer() {
-    const pos = await lireMeilleurGPS();
-    return envoyerVerification(pos);
+  async function testerDistance() {
+    if (!position) return;
+    try {
+      const r = await fetch(URL_RECEPTEUR, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({
+          action: 'verifier',
+          entite: entite,
+          salle: salle,
+          latitude: position.lat,
+          longitude: position.lon,
+          precision: position.prec,
+          horodatage: new Date().toISOString()
+        })
+      });
+      afficherTest(await r.json());
+      demarrerTest();
+    } catch (e) {
+      zoneTest.style.display = 'block';
+      zoneTest.textContent = 'TEST : envoi au récepteur impossible.';
+    }
   }
 
   function afficherTest(rep) {
@@ -104,35 +123,44 @@
     if (timerTest) return;
     timerTest = setInterval(async () => {
       try {
-        afficherTest(await mesurer());
+        const p = await lireMeilleurGPS();
+        position = { lat: p.coords.latitude, lon: p.coords.longitude, prec: Math.round(p.coords.accuracy) };
+        await testerDistance();
       } catch (e) {
-        zoneTest.textContent = 'TEST : lecture échouée, nouvelle tentative…';
+        zoneTest.textContent = 'TEST : lecture GPS échouée, nouvelle tentative…';
       }
     }, 8000);
   }
 
-  // Après l'envoi, le formulaire s'ouvre dans la même page. Rien ne bloque :
-  // si la position n'est pas envoyée, le formulaire s'ouvre quand même.
-  function ouvrirFormulaire() {
-    setTimeout(() => { window.location.href = URL_FORMULAIRE; }, 1500);
+  // Construit le lien du formulaire avec l'entité, la salle et la position
+  function construireLien() {
+    let lien = LIEN_FORMULAIRE
+      .split('__ENTITE__').join(encodeURIComponent(entite))
+      .split('__SALLE__').join(encodeURIComponent(salle));
+    if (position) {
+      lien = lien
+        .split('__LAT__').join(String(position.lat))
+        .split('__LON__').join(String(position.lon))
+        .split('__PREC__').join(String(position.prec));
+    } else {
+      lien = lien
+        .split('__LAT__').join('')
+        .split('__LON__').join('')
+        .split('__PREC__').join('');
+    }
+    return lien;
   }
 
   btn.addEventListener('click', async () => {
     btn.disabled = true;
-    msg.textContent = 'Lecture du GPS en cours… gardez le téléphone immobile quelques secondes.';
-    try {
-      const rep = await mesurer();
-      msg.textContent = 'Votre position a été envoyée. Ouverture du formulaire…';
-      if (modeTest) {
-        afficherTest(rep);
-        demarrerTest();
-        btn.disabled = false;
-        return;
-      }
-    } catch (e) {
-      msg.textContent = 'Position non envoyée. Ouverture du formulaire…';
+    if (!position) {
+      msg.textContent = 'Lecture du GPS en cours… patientez quelques secondes.';
     }
-    ouvrirFormulaire();
+    await lecture; // attend la fin de la lecture (réussie ou non), sans bloquer le formulaire
+    msg.textContent = position
+      ? 'Position prête. Ouverture du formulaire…'
+      : 'Position non disponible. Ouverture du formulaire…';
+    setTimeout(() => { window.location.href = construireLien(); }, 800);
   });
 </script>
 
