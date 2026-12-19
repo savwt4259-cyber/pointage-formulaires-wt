@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pointage - Scan du totem</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f6fb; margin: 0; padding: 20px; color: #222; }
+  .carte { background: #fff; max-width: 480px; margin: 20px auto; padding: 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.1); }
+  h1 { font-size: 20px; margin-top: 0; color: #1a3d7c; }
+  .info { background: #eef3ff; padding: 10px; border-radius: 8px; margin-bottom: 16px; font-size: 15px; }
+  button { width: 100%; padding: 14px; font-size: 17px; background: #1a73e8; color: #fff; border: none; border-radius: 8px; cursor: pointer; margin-top: 8px; }
+  button:disabled { background: #9bb8e8; }
+  #message { margin-top: 16px; font-size: 15px; white-space: pre-line; }
+  .ok { color: #137333; font-weight: bold; }
+  .erreur { color: #c5221f; font-weight: bold; }
+  #formulaire { display: none; margin-top: 20px; border-top: 1px solid #ddd; padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="carte">
+  <h1>Pointage</h1>
+  <div class="info">
+    <div><b>Entité :</b> <span id="entite">-</span></div>
+    <div><b>Salle :</b> <span id="salle">-</span></div>
+  </div>
+
+  <button id="bouton">Vérifier ma position</button>
+  <div id="message"></div>
+
+  <!-- Zone du formulaire : affichée seulement si l'enseignant est devant le totem -->
+  <div id="formulaire">
+    <p><b>Formulaire de pointage</b> (à venir : les questions seront ajoutées ici).</p>
+  </div>
+</div>
+
+<script>
+  // Même adresse que le récepteur de localisation (v0.2.0-test)
+  const URL_RECEPTEUR = "https://script.google.com/macros/s/AKfycbzCrZYCazpfv_buKbNwlwzdeb0tX2zUPtvJvqfyWOoAVnXo5BJfKpESV3pICQEPBLW4/exec";
+
+  const params = new URLSearchParams(window.location.search);
+  const salle = params.get("salle") || "";
+  const entite = params.get("entite") || "";
+
+  document.getElementById("salle").textContent = salle || "(non renseignée)";
+  document.getElementById("entite").textContent = entite || "(non renseignée)";
+
+  const bouton = document.getElementById("bouton");
+  const message = document.getElementById("message");
+  const formulaire = document.getElementById("formulaire");
+
+  function afficherErreur(texte) {
+    message.innerHTML = '<span class="erreur">' + texte + '</span>';
+  }
+
+  bouton.addEventListener("click", function () {
+    if (!entite || !salle) {
+      afficherErreur("Lien incomplet. Scannez à nouveau le totem.");
+      return;
+    }
+    if (!navigator.geolocation) {
+      afficherErreur("Ce navigateur ne permet pas la géolocalisation.");
+      return;
+    }
+
+    bouton.disabled = true;
+    formulaire.style.display = "none";
+    message.textContent = "Recherche de votre position...";
+
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        const donnees = {
+          action: "verifier",
+          entite: entite,
+          salle: salle,
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          precision: Math.round(pos.coords.accuracy)
+        };
+
+        fetch(URL_RECEPTEUR, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(donnees)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (rep) {
+            if (rep.statut !== "ok") {
+              afficherErreur("Erreur côté serveur. Réessayez.");
+            } else if (rep.dedans) {
+              message.innerHTML = '<span class="ok">Vous êtes devant le totem.</span>';
+              formulaire.style.display = "block";
+            } else {
+              afficherErreur("Vous n'êtes pas devant la salle. Placez-vous juste devant le totem, puis réessayez.");
+            }
+          })
+          .catch(function () {
+            afficherErreur("Connexion impossible. Réessayez.");
+          })
+          .finally(function () {
+            bouton.disabled = false;
+            bouton.textContent = "Réessayer";
+          });
+      },
+      function () {
+        afficherErreur("Position refusée ou indisponible. Autorisez la localisation dans le navigateur.");
+        bouton.disabled = false;
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+    );
+  });
+</script>
+</body>
+</html>
