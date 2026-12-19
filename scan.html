@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pointage - Scan du totem</title>
-<!-- Page scan : VERSION v0.5.0-test. À publier sur GitHub sous le nom scan.html -->
+<!-- Page scan : VERSION v0.6.0-test. À publier sur GitHub sous le nom scan.html -->
 <style>
   body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #222; }
   .carte { background: #fff; border-radius: 10px; padding: 18px; max-width: 480px; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
@@ -13,7 +13,6 @@
   button:disabled { background: #9aa0a6; }
   #message { margin-top: 12px; font-size: 16px; }
   #zoneTest { display: none; font-size: 14px; background: #fff3cd; padding: 10px; border-radius: 8px; margin-top: 12px; }
-  #zoneFormulaire { display: none; }
 </style>
 </head>
 <body>
@@ -27,12 +26,10 @@
   <div id="zoneTest"></div>
 </div>
 
-<div class="carte" id="zoneFormulaire">
-  <p>Formulaire de pointage (étape suivante).</p>
-</div>
-
 <script>
   const URL_RECEPTEUR = 'https://script.google.com/macros/s/AKfycbzCrZYCazpfv_buKbNwlwzdeb0tX2zUPtvJvqfyWOoAVnXo5BJfKpESV3pICQEPBLW4/exec';
+  // Formulaire de test « TEST Pointage enseignants WT » (réponses dans l'onglet Réponses au formulaire 2)
+  const URL_FORMULAIRE = 'https://docs.google.com/forms/d/1-oRRmErzKRMKRzh_rjqCpaQ7lWOy1MVyw07SMAZSK58/viewform';
 
   const params = new URLSearchParams(location.search);
   const entite = params.get('entite') || '';
@@ -42,7 +39,6 @@
   const btn = document.getElementById('btnEnvoyer');
   const msg = document.getElementById('message');
   const zoneTest = document.getElementById('zoneTest');
-  const zoneForm = document.getElementById('zoneFormulaire');
   let timerTest = null;
 
   document.getElementById('entite').textContent = entite;
@@ -115,22 +111,28 @@
     }, 8000);
   }
 
+  // Après l'envoi, le formulaire s'ouvre dans la même page. Rien ne bloque :
+  // si la position n'est pas envoyée, le formulaire s'ouvre quand même.
+  function ouvrirFormulaire() {
+    setTimeout(() => { window.location.href = URL_FORMULAIRE; }, 1500);
+  }
+
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     msg.textContent = 'Lecture du GPS en cours… gardez le téléphone immobile quelques secondes.';
     try {
       const rep = await mesurer();
-      msg.textContent = 'Votre position a été envoyée.';
+      msg.textContent = 'Votre position a été envoyée. Ouverture du formulaire…';
       if (modeTest) {
         afficherTest(rep);
         demarrerTest();
+        btn.disabled = false;
+        return;
       }
     } catch (e) {
-      // Rien ne bloque : le formulaire reste accessible même sans position
-      msg.textContent = 'Position non envoyée (GPS ou réseau). Le formulaire reste accessible.';
+      msg.textContent = 'Position non envoyée. Ouverture du formulaire…';
     }
-    zoneForm.style.display = 'block';
-    btn.disabled = false;
+    ouvrirFormulaire();
   });
 </script>
 
