@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Capture GPS - Pointage WT</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f6fb; margin: 0; padding: 20px; color: #222; }
+  .carte { background: #fff; max-width: 480px; margin: 20px auto; padding: 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.1); }
+  h1 { font-size: 20px; margin-top: 0; color: #1a3d7c; }
+  .info { background: #eef3ff; padding: 10px; border-radius: 8px; margin-bottom: 16px; font-size: 15px; }
+  button { width: 100%; padding: 14px; font-size: 17px; background: #1a73e8; color: #fff; border: none; border-radius: 8px; cursor: pointer; }
+  button:disabled { background: #9bb8e8; }
+  #resultat { margin-top: 16px; font-size: 15px; white-space: pre-line; }
+  .ok { color: #137333; font-weight: bold; }
+  .erreur { color: #c5221f; font-weight: bold; }
+</style>
+</head>
+<body>
+<div class="carte">
+  <h1>Enregistrer la position</h1>
+  <div class="info">
+    <div><b>Entité :</b> <span id="entite">-</span></div>
+    <div><b>Lien / salle :</b> <span id="salle">-</span></div>
+  </div>
+  <button id="bouton">Enregistrer ma position</button>
+  <div id="resultat"></div>
+</div>
+
+<script>
+  // À REMPLACER plus tard par l'adresse de déploiement du récepteur Apps Script
+  const URL_RECEPTEUR = "COLLER_ICI_URL_APPS_SCRIPT";
+
+  const params = new URLSearchParams(window.location.search);
+  const salle = params.get("salle") || "(non renseigné)";
+  const entite = params.get("entite") || "(non renseigné)";
+
+  document.getElementById("salle").textContent = salle;
+  document.getElementById("entite").textContent = entite;
+
+  const bouton = document.getElementById("bouton");
+  const resultat = document.getElementById("resultat");
+
+  bouton.addEventListener("click", function () {
+    if (!navigator.geolocation) {
+      resultat.innerHTML = '<span class="erreur">Ce navigateur ne permet pas la géolocalisation.</span>';
+      return;
+    }
+    bouton.disabled = true;
+    resultat.textContent = "Recherche de la position...";
+
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        const donnees = {
+          entite: entite,
+          salle: salle,
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          precision: Math.round(pos.coords.accuracy),
+          horodatage: new Date().toISOString()
+        };
+
+        resultat.innerHTML =
+          "Position trouvée :\n" +
+          "Latitude : " + donnees.latitude.toFixed(6) + "\n" +
+          "Longitude : " + donnees.longitude.toFixed(6) + "\n" +
+          "Précision : " + donnees.precision + " m";
+
+        if (URL_RECEPTEUR.indexOf("COLLER_ICI") === 0) {
+          resultat.innerHTML += '\n<span class="erreur">Récepteur non configuré : position non envoyée.</span>';
+          bouton.disabled = false;
+          return;
+        }
+
+        fetch(URL_RECEPTEUR, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(donnees)
+        })
+          .then(function () {
+            resultat.innerHTML += '\n<span class="ok">Position enregistrée.</span>';
+          })
+          .catch(function () {
+            resultat.innerHTML += '\n<span class="erreur">Échec de l\'envoi. Réessayez.</span>';
+          })
+          .finally(function () {
+            bouton.disabled = false;
+          });
+      },
+      function (err) {
+        resultat.innerHTML = '<span class="erreur">Position refusée ou indisponible. Autorisez la localisation dans le navigateur.</span>';
+        bouton.disabled = false;
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+    );
+  });
+</script>
+</body>
+</html>
