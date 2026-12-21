@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pointage WT</title>
+<!-- Page pointage : VERSION v0.8.0-test. À publier sur GitHub sous le nom pointage.html -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #222; }
+  .carte { background: #fff; border-radius: 10px; padding: 18px; max-width: 480px; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  button { width: 100%; padding: 14px; font-size: 17px; border: 0; border-radius: 8px; background: #1a73e8; color: #fff; margin-bottom: 10px; }
+  button.secondaire { background: #6b7280; }
+  button:disabled { background: #9aa0a6; }
+  label { display: block; margin: 8px 0 4px; font-size: 15px; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; }
+  input[readonly] { background: #eef1f4; }
+  .coche { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 15px; }
+  #message { margin-top: 12px; font-size: 16px; }
+  #ecranActions, #ecranFormulaire { display: none; }
+</style>
+</head>
+<body>
+
+<div class="carte">
+  <h1>Pointage</h1>
+  <p>Entité : <b id="entite"></b><br>Salle : <b id="salle"></b></p>
+</div>
+
+<div class="carte" id="ecranConnexion">
+  <p>Connectez-vous avec votre compte Google pour pointer.</p>
+  <div id="btnGoogle"></div>
+  <div id="messageConnexion"></div>
+</div>
+
+<div class="carte" id="ecranActions">
+  <p>Bonjour <b id="nomAffiche"></b></p>
+  <button data-action="entree">Entrée</button>
+  <button data-action="presence">Présence (au milieu d'un cours)</button>
+  <button data-action="sortie" class="secondaire">Sortie</button>
+  <div id="messageActions"></div>
+</div>
+
+<div class="carte" id="ecranFormulaire">
+  <h2 id="titreAction"></h2>
+  <p>E-mail : <b id="emailAffiche"></b></p>
+  <label class="coche"><input type="checkbox" id="confirmeEmail"> Je confirme que cet e-mail est le mien</label>
+  <div id="champs"></div>
+  <button id="btnValider"></button>
+  <button id="btnRetour" class="secondaire">Retour</button>
+  <div id="message"></div>
+</div>
+
+<script>
+  const URL_RECEPTEUR = 'https://script.google.com/macros/s/AKfycbzCrZYCazpfv_buKbNwlwzdeb0tX2zUPtvJvqfyWOoAVnXo5BJfKpESV3pICQEPBLW4/exec';
+  const CLIENT_ID = '956612452198-0hfrr3couooasvnjq0kjnu85dfe3tbig.apps.googleusercontent.com';
+
+  const params = new URLSearchParams(location.search);
+  const entite = params.get('entite') || '';
+  const salle = params.get('salle') || '';
+
+  let idToken = null;
+  let profil = null;
+  let action = null;
+  let position = null; // { lat, lon, prec } ou null
+
+  document.getElementById('entite').textContent = entite;
+  document.getElementById('salle').textContent = salle;
+
+  // ---------- GPS : lecture dès l'ouverture, plusieurs mesures, on garde la plus précise ----------
+  function lireMeilleurGPS(duree = 6000) {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) { reject(new Error('GPS indisponible')); return; }
+      let meilleur = null;
+      const id = navigator.geolocation.watchPosition(
+        p => { if (!meilleur || p.coords.accuracy < meilleur.coords.accuracy) meilleur = p; },
+        err => { navigator.geolocation.clearWatch(id); reject(err); },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+      setTimeout(() => {
+        navigator.geolocation.clearWatch(id);
+        if (meilleur) resolve(meilleur); else reject(new Error('aucune lecture GPS'));
+      }, duree);
+    });
+  }
+
+  const lecture = lireMeilleurGPS()
+    .then(p => {
+      position = { lat: p.coords.latitude, lon: p.coords.longitude, prec: Math.round(p.coords.accuracy) };
+    })
+    .catch(() => { position = null; });
+
+  // ---------- Appels au récepteur ----------
+  async function envoyer(corps) {
+    const r = await fetch(URL_RECEPTEUR, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify(corps)
+    });
+    return r.json();
+  }
+
+  // ---------- Connexion Google ----------
+  function initialiserGoogle() {
+    if (!window.google || !google.accounts) {
+      setTimeout(initialiserGoogle, 300);
+      return;
+    }
+    google.accounts.id.initialize({ client_id: CLIENT_ID, callback: surConnexion });
+    google.accounts.id.renderButton(document.getElementById('btnGoogle'), {
+      theme: 'outline', size: 'large', text: 'signin_with', locale: 'fr'
+    });
+  }
+  initialiserGoogle();
+
+  async function surConnexion(reponse) {
+    idToken = reponse.credential;
+    try {
+      profil = await envoyer({ action: 'profil', id_token: idToken });
+    } catch (e) {
+      document.getElementById('messageConnexion').textContent = 'Connexion au serveur impossible. Réessayez.';
+      return;
+    }
+    if (profil.statut !== 'ok') {
+      document.getElementById('messageConnexion').textContent = profil.raison || 'Connexion refusée.';
+      return;
+    }
+    document.getElementById('ecranConnexion').style.display = 'none';
+    document.getElementById('nomAffiche').textContent = profil.nom || profil.email;
+    document.getElementById('ecranActions').style.display = 'block';
+  }
+
+  // ---------- Choix de l'action ----------
+  document.querySelectorAll('[data-action]').forEach(b => {
+    b.addEventListener('click', () => ouvrirFormulaire(b.dataset.action));
+  });
+
+  const titres = { entree: 'Entrée', presence: 'Présence', sortie: 'Sortie' };
+
+  function champ(id, label, valeur, lecture) {
+    return '<label for="' + id + '">' + label + '</label>' +
+      '<input type="text" id="' + id + '" value="' + (valeur || '').replace(/"/g, '&quot;') + '"' +
+      (lecture ? ' readonly' : '') + '>';
+  }
+
+  function ouvrirFormulaire(type) {
+    action = type;
+    document.getElementById('ecranActions').style.display = 'none';
+    document.getElementById('ecranFormulaire').style.display = 'block';
+    document.getElementById('titreAction').textContent = titres[type];
+    document.getElementById('emailAffiche').textContent = profil.email;
+    document.getElementById('confirmeEmail').checked = false;
+    document.getElementById('message').textContent = '';
+
+    const p = profil.connu ? profil : {};
+    let html = champ('nom', 'Nom complet', p.nom, type === 'sortie');
+    if (type !== 'sortie') {
+      html += champ('specialite', 'Spécialité', p.specialite, false);
+      html += champ('classe', 'Classe', p.classe, false);
+      html += champ('salle', 'Salle', salle, true);
+      html += champ('heure_prevue', 'Heure prévue', '', false);
+      html += champ('type_cours', 'Type de cours', p.type_cours, false);
+    }
+    document.getElementById('champs').innerHTML = html;
+
+    const btn = document.getElementById('btnValider');
+    btn.textContent = type === 'entree' ? "Valider l'entrée" :
+      type === 'presence' ? 'Valider la présence' : 'Valider la sortie';
+    btn.disabled = false;
+  }
+
+  document.getElementById('btnRetour').addEventListener('click', () => {
+    document.getElementById('ecranFormulaire').style.display = 'none';
+    document.getElementById('ecranActions').style.display = 'block';
+  });
+
+  // ---------- Validation ----------
+  function valeur(id) {
+    const el = document.getElementById(id);
+    return el ? el.value.trim() : '';
+  }
+
+  document.getElementById('btnValider').addEventListener('click', async () => {
+    const msg = document.getElementById('message');
+    if (!document.getElementById('confirmeEmail').checked) {
+      msg.textContent = 'Cochez la case pour confirmer votre e-mail.';
+      return;
+    }
+    const btn = document.getElementById('btnValider');
+    btn.disabled = true;
+    msg.textContent = 'Enregistrement en cours…';
+
+    await lecture; // attend la fin de la lecture GPS (réussie ou non)
+
+    const corps = {
+      action: 'pointer',
+      type: action,
+      id_token: idToken,
+      nom: valeur('nom'),
+      specialite: valeur('specialite'),
+      classe: valeur('classe'),
+      salle: salle,
+      heure_prevue: valeur('heure_prevue'),
+      type_cours: valeur('type_cours'),
+      entite: entite,
+      latitude: position ? position.lat : '',
+      longitude: position ? position.lon : '',
+      precision: position ? position.prec : ''
+    };
+
+    let rep;
+    try {
+      rep = await envoyer(corps);
+    } catch (e) {
+      msg.textContent = 'Envoi impossible. Vérifiez votre connexion et réessayez.';
+      btn.disabled = false;
+      return;
+    }
+
+    if (rep.statut === 'ok') {
+      msg.textContent = 'Pointage enregistré (' + titres[action] + ').';
+      setTimeout(() => {
+        document.getElementById('ecranFormulaire').style.display = 'none';
+        document.getElementById('ecranActions').style.display = 'block';
+        document.getElementById('messageActions').textContent = 'Pointage enregistré.';
+      }, 1500);
+    } else {
+      msg.textContent = rep.raison || 'Pointage refusé.';
+    }
+    btn.disabled = false;
+  });
+</script>
+
+</body>
+</html>
