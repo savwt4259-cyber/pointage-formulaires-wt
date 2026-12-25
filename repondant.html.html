@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formulaire WT – Répondant v0.2.1-test</title>
+<style>
+  body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
+  .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
+  .banniere { width: 100%; display: block; border-radius: 8px; margin-bottom: 12px; }
+  .carte { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .carte h1 { font-size: 22px; font-weight: 500; margin: 0 0 6px; }
+  .carte p { margin: 6px 0; color: #555; }
+  label { display: block; margin: 10px 0 4px; font-size: 14px; color: #555; }
+  input, select { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
+  button { padding: 10px 14px; border-radius: 6px; border: 1px solid #1a5c2e; background: #1a5c2e; color: #fff; font-size: 15px; cursor: pointer; }
+  button.secondaire { background: #fff; color: #1a5c2e; }
+  .pied { text-align: center; font-size: 13px; color: #666; margin-top: 16px; line-height: 1.6; }
+  .masque { display: none; }
+  .message { color: #1a5c2e; font-weight: 500; }
+  .erreur { color: #a32d2d; }
+</style>
+</head>
+<body>
+<div class="conteneur">
+  <img id="imgBanniere" class="banniere masque" alt="">
+
+  <!-- ÉCRAN 1 : position devant le totem -->
+  <div id="ecranPosition" class="carte">
+    <h1 id="titreLieu">Placez-vous devant le totem</h1>
+    <p>Le formulaire s'affiche après l'envoi de votre position.</p>
+    <p id="etatPosition"></p>
+    <button id="btnPosition" onclick="capturerPosition()">Envoyer ma position</button>
+  </div>
+
+  <!-- ÉCRAN 2 : formulaire -->
+  <div id="ecranFormulaire" class="masque">
+    <div class="carte">
+      <h1 id="titreFormulaire"></h1>
+      <p id="descriptionFormulaire"></p>
+      <p class="erreur" id="messageObligatoire"></p>
+    </div>
+    <form id="formulaire" class="carte" onsubmit="return envoyer(event)">
+      <div id="questions"></div>
+      <button type="submit">Envoyer</button>
+      <button type="button" class="secondaire" onclick="document.getElementById('formulaire').reset()">Effacer le formulaire</button>
+      <p id="messageEnvoi" class="message"></p>
+    </form>
+  </div>
+
+  <div class="pied">
+    <div id="piedEntite"></div>
+    <div>Will-Technologie · <span id="piedContact"></span></div>
+    <div><a href="privacy.html" target="_blank">Confidentialité</a></div>
+  </div>
+</div>
+
+<script>
+  // Adresse de l'éditeur (serveur de configuration), à remplacer après déploiement.
+  const URL_CONFIGURATION = 'https://script.google.com/macros/s/AKfycby45nL5NEOtPMaMQC2nMaxl4AwvDjmgKI_-cNWnwiXrULZmQyGexFW7tI4CvCnqKmJutQ/exec';
+  const params = new URLSearchParams(window.location.search);
+  const idFormulaire = params.get('f');
+  const idLieu = params.get('lieu');
+  let config = null;
+  let position = null;
+
+  async function charger() {
+    try {
+      const r = await fetch(URL_CONFIGURATION + '?action=config&f=' + encodeURIComponent(idFormulaire));
+      config = await r.json();
+      if (config.erreur) throw new Error(config.erreur);
+      appliquerConfig();
+    } catch (e) {
+      document.getElementById('etatPosition').textContent = 'Formulaire indisponible : ' + e.message;
+      document.getElementById('etatPosition').className = 'erreur';
+    }
+  }
+
+  function appliquerConfig() {
+    const pr = config.presentation || {};
+    document.body.style.fontFamily = pr.police || 'Roboto, Arial, sans-serif';
+    if (pr.banniere) { const img = document.getElementById('imgBanniere'); img.src = pr.banniere; img.classList.remove('masque'); }
+    const lieu = (config.lieux || []).find(l => l.id === idLieu);
+    document.getElementById('titreLieu').textContent = lieu ? 'Placez-vous devant le totem : ' + (lieu.nom || '') : 'Placez-vous devant le totem';
+    document.getElementById('titreFormulaire').textContent = config.titre || '';
+    document.getElementById('descriptionFormulaire').textContent = config.description || '';
+    document.getElementById('piedEntite').textContent = config.entite || '';
+    document.getElementById('piedContact').textContent = config.contact || '';
+    const zone = document.getElementById('questions');
+    zone.innerHTML = '';
+    (config.questions || []).forEach((q, i) => {
+      const bloc = document.createElement('div');
+      const libelle = document.createElement('label');
+      libelle.textContent = q.libelle + (q.obligatoire ? ' *' : '');
+      bloc.appendChild(libelle);
+      if (q.type === 'section') { libelle.style.fontSize = '16px'; libelle.style.color = '#222'; }
+      else if (q.type === 'liste') {
+        const s = document.createElement('select'); s.name = 'q' + i; s.required = !!q.obligatoire;
+        const etab = config.etablissement || {};
+        let choix = q.options || [];
+        if (q.source === 'enseignants') choix = (etab.enseignants || []).map(x => x.nom);
+        if (q.source === 'classes') choix = (etab.classes || []).map(x => x.classe);
+        s.innerHTML = '<option value="">Choisir</option>' + choix.map(o => '<option>' + String(o).replace(/</g, '&lt;') + '</option>').join('');
+        bloc.appendChild(s);
+      } else {
+        const t = document.createElement('input'); t.type = 'text'; t.name = 'q' + i; t.required = !!q.obligatoire;
+        bloc.appendChild(t);
+      }
+      zone.appendChild(bloc);
+    });
+  }
+
+  function capturerPosition() {
+    const bouton = document.getElementById('btnPosition');
+    const etat = document.getElementById('etatPosition');
+    if (!navigator.geolocation) { etat.textContent = 'Géolocalisation indisponible sur cet appareil.'; etat.className = 'erreur'; return; }
+    bouton.disabled = true; etat.className = ''; etat.textContent = 'Recherche de votre position…';
+    let meilleure = null;
+    const suivi = navigator.geolocation.watchPosition(p => {
+      if (!meilleure || p.coords.accuracy < meilleure.coords.accuracy) meilleure = p;
+    }, err => {
+      navigator.geolocation.clearWatch(suivi);
+      etat.textContent = 'Position refusée ou indisponible : ' + err.message; etat.className = 'erreur'; bouton.disabled = false;
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+    setTimeout(() => {
+      navigator.geolocation.clearWatch(suivi);
+      if (!meilleure) { etat.textContent = 'Position introuvable, réessayez.'; etat.className = 'erreur'; bouton.disabled = false; return; }
+      position = { lat: meilleure.coords.latitude, lng: meilleure.coords.longitude, precision: Math.round(meilleure.coords.accuracy) };
+      document.getElementById('ecranPosition').classList.add('masque');
+      document.getElementById('ecranFormulaire').classList.remove('masque');
+    }, 6000);
+  }
+
+  function envoyer(e) {
+    e.preventDefault();
+    // La position capturée part avec le formulaire, pas avant.
+    const reponses = {};
+    new FormData(e.target).forEach((v, k) => reponses[k] = v);
+    const charge = { formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses };
+    // Envoi vers le récepteur de la feuille : étape suivante (non incluse dans v0.1.0-test).
+    document.getElementById('messageEnvoi').textContent = 'Envoi non branché dans la version v0.1.0-test : rien n\'a été enregistré.';
+    document.getElementById('messageEnvoi').className = 'erreur';
+    console.log('Charge prête pour le récepteur :', charge);
+    return false;
+  }
+
+  charger();
+</script>
+</body>
+</html>
