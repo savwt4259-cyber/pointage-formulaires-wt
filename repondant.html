@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.4-test</title>
+<title>Formulaire WT – Répondant v0.2.5-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -50,7 +50,7 @@
 
   <div class="pied">
     <div id="piedEntite"></div>
-    <div>Will-Technologie · <span id="piedContact"></span></div>
+    <div id="piedContact"></div>
     <div><a href="privacy.html" target="_blank">Confidentialité</a></div>
   </div>
 </div>
@@ -219,7 +219,7 @@
     new FormData(e.target).forEach((v, k) => reponses[k] = v);
     const charge = { formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses, journal: journal };
     // Envoi vers le récepteur de la feuille : étape suivante (non incluse dans v0.1.0-test).
-    document.getElementById('messageEnvoi').textContent = 'Envoi non branché dans la version v0.2.4-test : rien n\'a été enregistré.';
+    document.getElementById('messageEnvoi').textContent = 'Envoi non branché dans la version v0.2.5-test : rien n\'a été enregistré.';
     document.getElementById('messageEnvoi').className = 'erreur';
     console.log('Charge prête pour le récepteur :', charge);
     return false;
