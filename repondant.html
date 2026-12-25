@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.1-test</title>
+<title>Formulaire WT – Répondant v0.2.2-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -88,20 +88,52 @@
     document.getElementById('piedContact').textContent = config.contact || '';
     const zone = document.getElementById('questions');
     zone.innerHTML = '';
-    (config.questions || []).forEach((q, i) => {
+    // v0.2.2 : lit « elements » (éditeur v0.3) et garde « questions » (anciennes versions).
+    const elements = config.elements || (config.questions || []).map(q => Object.assign({ type: 'question', typeQ: q.type === 'liste' ? 'liste' : 'court' }, q));
+    const texteOption = o => (typeof o === 'string' ? o : (o && o.libelle) || '');
+    elements.forEach((q, i) => {
       const bloc = document.createElement('div');
+      bloc.style.marginBottom = '12px';
       const libelle = document.createElement('label');
-      libelle.textContent = q.libelle + (q.obligatoire ? ' *' : '');
+      if (q.type === 'section') {
+        libelle.textContent = q.titre || '';
+        libelle.style.fontSize = '18px'; libelle.style.color = '#222'; libelle.style.fontWeight = '600';
+        bloc.appendChild(libelle);
+        zone.appendChild(bloc);
+        return;
+      }
+      libelle.textContent = (q.libelle || '') + (q.obligatoire ? ' *' : '');
       bloc.appendChild(libelle);
-      if (q.type === 'section') { libelle.style.fontSize = '16px'; libelle.style.color = '#222'; }
-      else if (q.type === 'liste') {
+      if (q.description) {
+        const d = document.createElement('div'); d.textContent = q.description; d.style.fontSize = '13px'; d.style.color = '#666';
+        bloc.appendChild(d);
+      }
+      const type = q.typeQ || q.type || 'court';
+      const etab = config.etablissement || {};
+      if (type === 'liste') {
         const s = document.createElement('select'); s.name = 'q' + i; s.required = !!q.obligatoire;
-        const etab = config.etablissement || {};
-        let choix = q.options || [];
+        let choix = (q.options || []).map(texteOption);
         if (q.source === 'enseignants') choix = (etab.enseignants || []).map(x => x.nom);
         if (q.source === 'classes') choix = (etab.classes || []).map(x => x.classe);
         s.innerHTML = '<option value="">Choisir</option>' + choix.map(o => '<option>' + String(o).replace(/</g, '&lt;') + '</option>').join('');
         bloc.appendChild(s);
+      } else if (type === 'choix' || type === 'cases') {
+        (q.options || []).forEach((o, k) => {
+          const lab = document.createElement('label'); lab.style.display = 'block'; lab.style.fontWeight = 'normal';
+          const c = document.createElement('input');
+          c.type = type === 'choix' ? 'radio' : 'checkbox'; c.name = 'q' + i; c.value = texteOption(o); c.required = !!q.obligatoire && type === 'choix' && k === 0;
+          lab.appendChild(c); lab.appendChild(document.createTextNode(' ' + texteOption(o)));
+          bloc.appendChild(lab);
+        });
+      } else if (type === 'long') {
+        const t = document.createElement('textarea'); t.name = 'q' + i; t.required = !!q.obligatoire; t.rows = 3; t.style.width = '100%';
+        bloc.appendChild(t);
+      } else if (type === 'date') {
+        const t = document.createElement('input'); t.type = 'date'; t.name = 'q' + i; t.required = !!q.obligatoire;
+        bloc.appendChild(t);
+      } else if (type === 'fichier') {
+        const t = document.createElement('input'); t.type = 'file'; t.name = 'q' + i; t.required = !!q.obligatoire;
+        bloc.appendChild(t);
       } else {
         const t = document.createElement('input'); t.type = 'text'; t.name = 'q' + i; t.required = !!q.obligatoire;
         bloc.appendChild(t);
@@ -138,7 +170,7 @@
     new FormData(e.target).forEach((v, k) => reponses[k] = v);
     const charge = { formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses };
     // Envoi vers le récepteur de la feuille : étape suivante (non incluse dans v0.1.0-test).
-    document.getElementById('messageEnvoi').textContent = 'Envoi non branché dans la version v0.1.0-test : rien n\'a été enregistré.';
+    document.getElementById('messageEnvoi').textContent = 'Envoi non branché dans la version v0.2.2-test : rien n\'a été enregistré.';
     document.getElementById('messageEnvoi').className = 'erreur';
     console.log('Charge prête pour le récepteur :', charge);
     return false;
