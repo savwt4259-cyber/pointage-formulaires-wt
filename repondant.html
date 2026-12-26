@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.7-test</title>
+<title>Formulaire WT – Répondant v0.2.8-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -72,10 +72,54 @@
       config = await r.json();
       if (config.erreur) throw new Error(config.erreur);
       appliquerConfig();
+      const cn = champNom(); if (cn) cn.addEventListener('change', chargerEtatSeance);
     } catch (e) {
       document.getElementById('etatPosition').textContent = 'Formulaire indisponible : ' + e.message;
       document.getElementById('etatPosition').className = 'erreur';
     }
+  }
+
+  // Boutons de séance : chaque bloc sait se réinitialiser et rejouer les actions enregistrées.
+  const blocsBoutons = [];
+  function champNom() {
+    // Le champ « Nom… » est le premier champ texte dont le libellé contient « Nom ».
+    const textes = document.querySelectorAll('#questions input[type=text]');
+    for (const c of textes) {
+      const lab = c.parentElement && c.parentElement.querySelector('label');
+      if (lab && /nom/i.test(lab.textContent)) return c;
+    }
+    return null;
+  }
+  function nomSaisi() {
+    const c = champNom();
+    return !c || c.value.trim() !== '';
+  }
+  function signalerAction(question, choix, ferme) {
+    const c = champNom();
+    const charge = { type: 'action', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString() };
+    fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) })
+      .then(r => r.json()).then(rep => { if (!rep.ok) throw new Error(rep.erreur || ''); })
+      .catch(() => { const m = document.getElementById('messageEnvoi'); m.className = 'erreur'; m.textContent = 'Action non enregistrée : vérifiez la connexion.'; });
+  }
+  async function chargerEtatSeance() {
+    const c = champNom();
+    if (!c) return;
+    const nom = c.value.trim();
+    blocsBoutons.forEach(b => b.reinit());
+    if (nom) {
+      try {
+        // Le nom part dans le corps de la requête, jamais dans l'adresse.
+        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', formulaire: idFormulaire, lieu: idLieu, enseignant: nom }) });
+        const rep = await r.json();
+        (rep.actions || []).forEach(a => {
+          const bloc = blocsBoutons.find(b => b.question === a.question);
+          if (!bloc) return;
+          const k = bloc.libelles.indexOf(a.choix);
+          if (k >= 0) bloc.appliquer(k);
+        });
+      } catch (e) { /* hors ligne : les boutons repartent de zéro */ }
+    }
+    blocsBoutons.forEach(b => b.majBoutons());
   }
 
   function appliquerConfig() {
@@ -90,6 +134,7 @@
     document.getElementById('piedContact').textContent = config.contact || '';
     const zone = document.getElementById('questions');
     zone.innerHTML = '';
+    blocsBoutons.length = 0;
     // v0.2.2 : lit « elements » (éditeur v0.3) et garde « questions » (anciennes versions).
     const elements = config.elements || (config.questions || []).map(q => Object.assign({ type: 'question', typeQ: q.type === 'liste' ? 'liste' : 'court' }, q));
     const texteOption = o => (typeof o === 'string' ? o : (o && o.libelle) || '');
@@ -135,6 +180,7 @@
         const opts = q.options || [];
         const n = opts.length;
         const roles = opts.map((o, k) => (o && o.role) || (k === 0 ? 'ouvre' : (k === n - 1 ? 'ferme' : 'unefois')));
+        const libelles = opts.map(texteOption);
         const seance = { ouverte: false, faits: {}, actif: {} };
         const boutonsQ = [];
         const reinitAlterne = () => roles.forEach((r, k) => { if (r === 'alterne') seance.actif[k] = (roles[k - 1] !== 'alterne'); });
@@ -146,29 +192,37 @@
           return seance.ouverte && !!seance.actif[k];
         };
         const majBoutons = () => boutonsQ.forEach((b, k) => {
-          const a = actifBouton(k);
+          const a = actifBouton(k) && nomSaisi();
           b.disabled = !a;
           b.style.background = a ? '#1e5631' : '#9e9e9e';
         });
+        // Applique un clic, ou une action rejouée depuis l'enregistrement, sans rien envoyer.
+        const appliquer = k => {
+          const r = roles[k];
+          if (r === 'ouvre') { seance.ouverte = true; reinitAlterne(); }
+          else if (r === 'ferme') { seance.ouverte = false; seance.faits = {}; seance.actif = {}; reinitAlterne(); }
+          else if (r === 'unefois') seance.faits[k] = true;
+          else {
+            seance.actif[k] = false;
+            const partenaire = roles[k + 1] === 'alterne' ? k + 1 : k - 1;
+            if (roles[partenaire] === 'alterne') seance.actif[partenaire] = true;
+          }
+        };
+        const reinit = () => { seance.ouverte = false; seance.faits = {}; seance.actif = {}; reinitAlterne(); };
+        blocsBoutons.push({ question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => majBoutons() });
         reinitAlterne();
         opts.forEach((o, k) => {
-          const libelleOpt = texteOption(o);
+          const libelleOpt = libelles[k];
           const b = document.createElement('button');
           b.type = 'button';
           b.textContent = libelleOpt;
           Object.assign(b.style, { flex: '1 1 0', minWidth: '100px', padding: '16px 8px', fontSize: '17px', color: '#fff', border: 'none', borderRadius: '8px' });
           b.onclick = () => {
-            const r = roles[k];
-            if (r === 'ouvre') { seance.ouverte = true; reinitAlterne(); }
-            else if (r === 'ferme') { seance.ouverte = false; seance.faits = {}; seance.actif = {}; reinitAlterne(); }
-            else if (r === 'unefois') seance.faits[k] = true;
-            else {
-              seance.actif[k] = false;
-              const partenaire = roles[k + 1] === 'alterne' ? k + 1 : k - 1;
-              if (roles[partenaire] === 'alterne') seance.actif[partenaire] = true;
-            }
+            if (!nomSaisi()) return;
+            appliquer(k);
             journal.push({ question: q.libelle || '', choix: libelleOpt, heure: new Date().toISOString() });
             majBoutons();
+            signalerAction(q.libelle || '', libelleOpt, roles[k] === 'ferme');
           };
           boutonsQ.push(b);
           rangee.appendChild(b);
