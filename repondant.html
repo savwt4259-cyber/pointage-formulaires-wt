@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.10-test</title>
+<title>Formulaire WT – Répondant v0.2.12-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -21,6 +21,7 @@
   .erreur { color: #a32d2d; }
   input[type=radio], input[type=checkbox] { width: auto; padding: 0; margin: 0; }
 </style>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <div class="conteneur">
@@ -40,6 +41,10 @@
       <h1 id="titreFormulaire"></h1>
       <p id="descriptionFormulaire"></p>
       <p class="erreur" id="messageObligatoire"></p>
+    </div>
+    <div class="carte">
+      <p id="etatConnexion">Connectez-vous avec votre compte Google pour pouvoir envoyer.</p>
+      <div id="boutonGoogle"></div>
     </div>
     <form id="formulaire" class="carte" onsubmit="return envoyer(event)">
       <div id="questions"></div>
@@ -63,6 +68,10 @@
   const idFormulaire = params.get('f');
   const idLieu = params.get('lieu');
   let config = null;
+  // Connexion Google : identité vérifiée de l'enseignant (jeton envoyé avec chaque action et envoi).
+  const CLIENT_ID_GOOGLE = '956612452198-0hfrr3couooasvnjq0kjnu85dfe3tbig.apps.googleusercontent.com';
+  let identite = null;
+  let boutonGoogleAffiche = false;
   let position = null;
   const journal = [];
 
@@ -82,8 +91,8 @@
   // Boutons de séance : chaque bloc sait se réinitialiser et rejouer les actions enregistrées.
   const blocsBoutons = [];
   function champNom() {
-    // Le champ « Nom… » est le premier champ texte dont le libellé contient « Nom ».
-    const textes = document.querySelectorAll('#questions input[type=text]');
+    // Le champ « Nom… » est le premier champ (texte ou liste) dont le libellé contient « Nom ».
+    const textes = document.querySelectorAll('#questions input[type=text], #questions select');
     for (const c of textes) {
       const lab = c.parentElement && c.parentElement.querySelector('label');
       if (lab && /nom/i.test(lab.textContent)) return c;
@@ -92,14 +101,14 @@
   }
   function nomSaisi() {
     const c = champNom();
-    return !c || c.value.trim() !== '';
+    return !!identite && (!c || c.value.trim() !== '');
   }
   function signalerAction(question, choix, ferme) {
     const c = champNom();
     // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
     const reponses = {};
     new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
-    const charge = { type: 'action', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), reponses: reponses };
+    const charge = { type: 'action', idToken: identite ? identite.idToken : '', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), reponses: reponses };
     fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) })
       .then(r => r.json()).then(rep => { if (!rep.ok) throw new Error(rep.erreur || ''); })
       .catch(() => { const m = document.getElementById('messageEnvoi'); m.className = 'erreur'; m.textContent = 'Action non enregistrée : vérifiez la connexion.'; });
@@ -109,10 +118,10 @@
     if (!c) return;
     const nom = c.value.trim();
     blocsBoutons.forEach(b => b.reinit());
-    if (nom) {
+    if (nom && identite) {
       try {
         // Le nom part dans le corps de la requête, jamais dans l'adresse.
-        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', formulaire: idFormulaire, lieu: idLieu, enseignant: nom }) });
+        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', idToken: identite.idToken, formulaire: idFormulaire, lieu: idLieu, enseignant: nom }) });
         const rep = await r.json();
         (rep.actions || []).forEach(a => {
           const bloc = blocsBoutons.find(b => b.question === a.question);
@@ -123,6 +132,31 @@
       } catch (e) { /* hors ligne : les boutons repartent de zéro */ }
     }
     blocsBoutons.forEach(b => b.majBoutons());
+  }
+
+  function connexionRecue(resp) {
+    const etat = document.getElementById('etatConnexion');
+    try {
+      const morceau = resp.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      const infos = JSON.parse(decodeURIComponent(escape(atob(morceau))));
+      identite = { idToken: resp.credential, email: infos.email };
+    } catch (e) { etat.className = 'erreur'; etat.textContent = 'Connexion Google illisible, réessayez.'; return; }
+    etat.className = ''; etat.textContent = 'Connecté : ' + identite.email;
+    fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'profil', formulaire: idFormulaire, idToken: identite.idToken }) })
+      .then(r => r.json()).then(rep => {
+        if (!rep.ok) { identite = null; etat.className = 'erreur'; etat.textContent = rep.erreur || 'Connexion refusée.'; return; }
+        const nomChamp = champNom();
+        if (nomChamp && !nomChamp.value.trim() && rep.nom) nomChamp.value = rep.nom;
+        chargerEtatSeance();
+      }).catch(() => { identite = null; etat.className = 'erreur'; etat.textContent = 'Connexion impossible, réessayez.'; });
+  }
+
+  function afficherBoutonGoogle() {
+    if (boutonGoogleAffiche) return;
+    if (!window.google || !google.accounts) { setTimeout(afficherBoutonGoogle, 300); return; }
+    google.accounts.id.initialize({ client_id: CLIENT_ID_GOOGLE, callback: connexionRecue });
+    google.accounts.id.renderButton(document.getElementById('boutonGoogle'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'fr', width: 300 });
+    boutonGoogleAffiche = true;
   }
 
   function appliquerConfig() {
@@ -267,6 +301,7 @@
       position = { lat: meilleure.coords.latitude, lng: meilleure.coords.longitude, precision: Math.round(meilleure.coords.accuracy) };
       document.getElementById('ecranPosition').classList.add('masque');
       document.getElementById('ecranFormulaire').classList.remove('masque');
+      afficherBoutonGoogle();
     }, 6000);
   }
 
@@ -277,7 +312,19 @@
     // La position capturée part avec le formulaire, pas avant.
     const reponses = {};
     new FormData(e.target).forEach((v, k) => reponses[k] = v);
-    const charge = { formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses, journal: journal };
+    if (!identite) {
+      message.className = 'erreur';
+      message.textContent = 'Connectez-vous avec Google avant d\'envoyer.';
+      return false;
+    }
+    const charge = { formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses, journal: journal, idToken: identite.idToken };
+    // Une question « boutons » obligatoire (dans l'éditeur) doit avoir été utilisée avant l'envoi.
+    const manquant = (config.elements || []).find(el => el.typeQ === 'boutons' && el.obligatoire && !journal.some(j => j.question === (el.libelle || '')));
+    if (manquant) {
+      message.className = 'erreur';
+      message.textContent = 'Choisissez d\'abord : ' + (manquant.libelle || 'une action') + '.';
+      return false;
+    }
     bouton.disabled = true;
     message.className = ''; message.textContent = 'Envoi en cours…';
     try {
