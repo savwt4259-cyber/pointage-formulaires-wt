@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.8-test</title>
+<title>Formulaire WT – Répondant v0.2.9-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -125,7 +125,7 @@
   function appliquerConfig() {
     const pr = config.presentation || {};
     document.body.style.fontFamily = pr.police || 'Roboto, Arial, sans-serif';
-    if (pr.banniere) { const img = document.getElementById('imgBanniere'); img.src = pr.banniere; img.classList.remove('masque'); }
+    if (pr.banniere) { const img = document.getElementById('imgBanniere'); img.onerror = () => img.classList.add('masque'); img.src = pr.banniere; img.classList.remove('masque'); }
     const lieu = (config.lieux || []).find(l => l.id === idLieu);
     document.getElementById('titreLieu').textContent = lieu ? 'Placez-vous devant le totem : ' + (lieu.nom || '') : 'Placez-vous devant le totem';
     document.getElementById('titreFormulaire').textContent = config.titre || '';
