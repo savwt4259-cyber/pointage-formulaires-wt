@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.13-test</title>
+<!-- Version : v0.2.15-test -->
+<title>Formulaire WT – Répondant v0.2.15-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -12,7 +13,7 @@
   .carte h1 { font-size: 22px; font-weight: 500; margin: 0 0 6px; }
   .carte p { margin: 6px 0; color: #555; }
   label { display: block; margin: 10px 0 4px; font-size: 14px; color: #555; }
-  input, select { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
+  input, select, textarea { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
   button { padding: 10px 14px; border-radius: 6px; border: 1px solid #1a5c2e; background: #1a5c2e; color: #fff; font-size: 15px; cursor: pointer; }
   button.secondaire { background: #fff; color: #1a5c2e; }
   .pied { text-align: center; font-size: 13px; color: #666; margin-top: 16px; line-height: 1.6; }
@@ -48,6 +49,10 @@
     </div>
     <form id="formulaire" class="carte" onsubmit="return envoyer(event)">
       <div id="questions"></div>
+      <div id="blocJustification" class="masque">
+        <label for="justification">Justification de la sortie avant la fin prévue *</label>
+        <textarea id="justification" rows="3"></textarea>
+      </div>
       <button type="submit">Envoyer</button>
       <button type="button" class="secondaire" onclick="document.getElementById('formulaire').reset()">Effacer le formulaire</button>
       <p id="messageEnvoi" class="message"></p>
@@ -89,6 +94,8 @@
 
   // Boutons de séance : chaque bloc sait se réinitialiser et rejouer les actions enregistrées.
   const blocsBoutons = [];
+  let etatAction = null; // séance du bloc « Action » (le premier bloc de boutons du formulaire)
+
   function champNom() {
     // Le champ du nom enseignant est repéré à la création du formulaire (attribut data-nom).
     return document.querySelector('#questions [data-nom]');
@@ -97,30 +104,48 @@
     const c = champNom();
     return !!identite && (!c || c.value.trim() !== '');
   }
-  // Nombre d'heures choisies dans « Heure prévue » (1H à 5H), 0 si rien n'est choisi.
+  // Nombre d'heures choisies (1H à 5H), 0 si rien n'est choisi.
   function heuresPrevues() {
     const c = document.querySelector('#questions [data-heure]');
     if (!c) return 0;
     const m = /(\d+)/.exec(c.value || '');
     return m ? parseInt(m[1], 10) : 0;
   }
-  // Vrai quand le nombre d'heures choisi est écoulé depuis l'entrée.
-  function heuresEcoulees(seance) {
-    if (!seance.entreeLe) return false;
-    const h = heuresPrevues();
-    if (!h) return false;
-    return Date.now() - Date.parse(seance.entreeLe) >= h * 3600000;
+  function dureePrevue() { return heuresPrevues() * 60; }
+  function minutesEcoulees(seance) {
+    if (!seance || !seance.entreeLe) return 0;
+    return (Date.now() - Date.parse(seance.entreeLe)) / 60000;
   }
-  function signalerAction(question, choix, ferme) {
+  // Sortie possible seulement après le tiers du cours.
+  function sortieAutorisee(seance) {
+    const d = dureePrevue();
+    return !!seance && seance.ouverte && d > 0 && minutesEcoulees(seance) >= d / 3;
+  }
+  // Sortie avant la fin prévue : justification obligatoire.
+  function sortieAnticipee() {
+    const d = dureePrevue();
+    return !!etatAction && etatAction.ouverte && d > 0 && minutesEcoulees(etatAction) < d;
+  }
+  function majJustification() {
+    const bloc = document.getElementById('blocJustification');
+    if (bloc) bloc.classList.toggle('masque', !sortieAnticipee());
+  }
+  function signalerErreur(texte) {
+    const m = document.getElementById('messageEnvoi');
+    m.className = 'erreur'; m.textContent = texte;
+  }
+
+  function signalerAction(question, choix, ferme, justification) {
     const c = champNom();
     // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
     const reponses = {};
     new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
-    const charge = { type: 'action', idToken: identite ? identite.idToken : '', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), reponses: reponses };
+    const charge = { type: 'action', idToken: identite ? identite.idToken : '', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
     fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) })
       .then(r => r.json()).then(rep => { if (!rep.ok) throw new Error(rep.erreur || ''); })
-      .catch(() => { const m = document.getElementById('messageEnvoi'); m.className = 'erreur'; m.textContent = 'Action non enregistrée : vérifiez la connexion.'; });
+      .catch(() => signalerErreur('Action non enregistrée : vérifiez la connexion.'));
   }
+
   async function chargerEtatSeance() {
     const c = champNom();
     if (!c) return;
@@ -140,6 +165,7 @@
       } catch (e) { /* hors ligne : les boutons repartent de zéro */ }
     }
     blocsBoutons.forEach(b => b.majBoutons());
+    majJustification();
   }
 
   function connexionRecue(resp) {
@@ -167,6 +193,17 @@
     boutonGoogleAffiche = true;
   }
 
+  // Après l'envoi : la page se verrouille, il faut scanner de nouveau le QR code.
+  function verrouiller() {
+    identite = null; position = null; journal.length = 0;
+    document.getElementById('ecranFormulaire').classList.add('masque');
+    document.getElementById('ecranPosition').classList.remove('masque');
+    document.getElementById('titreLieu').textContent = 'Merci, à bientôt';
+    document.getElementById('btnPosition').classList.add('masque');
+    const etat = document.getElementById('etatPosition');
+    etat.className = ''; etat.textContent = 'Pour une nouvelle action, scannez à nouveau le QR code du lieu.';
+  }
+
   function appliquerConfig() {
     const pr = config.presentation || {};
     document.body.style.fontFamily = pr.police || 'Roboto, Arial, sans-serif';
@@ -180,10 +217,11 @@
     const zone = document.getElementById('questions');
     zone.innerHTML = '';
     blocsBoutons.length = 0;
+    etatAction = null;
     // Quand le nom ou l'heure change, on remet les boutons à jour (et on relit la séance pour le nom).
     zone.addEventListener('change', e => {
       if (e.target.dataset && e.target.dataset.nom) chargerEtatSeance();
-      else blocsBoutons.forEach(b => b.majBoutons());
+      else { blocsBoutons.forEach(b => b.majBoutons()); majJustification(); }
     });
     // v0.2.2 : lit « elements » (éditeur v0.3) et garde « questions » (anciennes versions).
     const elements = config.elements || (config.questions || []).map(q => Object.assign({ type: 'question', typeQ: q.type === 'liste' ? 'liste' : 'court' }, q));
@@ -232,13 +270,18 @@
         const roles = opts.map((o, k) => (o && o.role) || (k === 0 ? 'ouvre' : (k === n - 1 ? 'ferme' : 'unefois')));
         const libelles = opts.map(texteOption);
         const seance = { ouverte: false, faits: {}, actif: {}, entreeLe: null };
+        if (!etatAction) etatAction = seance;
         const boutonsQ = [];
         const reinitAlterne = () => roles.forEach((r, k) => { if (r === 'alterne') seance.actif[k] = (roles[k - 1] !== 'alterne'); });
         const actifBouton = k => {
           const r = roles[k];
-          // Entrée : possible si aucune entrée ouverte, ou si le nombre d'heures prévu est écoulé (heure choisie obligatoire).
-          if (r === 'ouvre') return heuresPrevues() > 0 && (!seance.ouverte || heuresEcoulees(seance));
-          if (r === 'ferme') return seance.ouverte;
+          const d = dureePrevue();
+          // Présence : seulement pour les cours de 3, 4 ou 5 heures.
+          if (/pr[ée]sence/i.test(libelles[k] || '') && heuresPrevues() < 3) return false;
+          // Entrée : heure obligatoire ; possible si aucune entrée ouverte, ou une fois la durée prévue écoulée.
+          if (r === 'ouvre') return heuresPrevues() > 0 && (!seance.ouverte || (d > 0 && minutesEcoulees(seance) >= d));
+          // Sortie : possible après le tiers du cours.
+          if (r === 'ferme') return sortieAutorisee(seance);
           if (r === 'unefois') return seance.ouverte && !seance.faits[k];
           return seance.ouverte && !!seance.actif[k];
         };
@@ -260,7 +303,7 @@
           }
         };
         const reinit = () => { seance.ouverte = false; seance.entreeLe = null; seance.faits = {}; seance.actif = {}; reinitAlterne(); };
-        blocsBoutons.push({ question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => majBoutons() });
+        blocsBoutons.push({ question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => { majBoutons(); majJustification(); } });
         reinitAlterne();
         opts.forEach((o, k) => {
           const libelleOpt = libelles[k];
@@ -270,14 +313,19 @@
           Object.assign(b.style, { flex: '1 1 0', minWidth: '100px', padding: '16px 8px', fontSize: '17px', color: '#fff', border: 'none', borderRadius: '8px' });
           b.onclick = () => {
             if (!nomSaisi()) return;
-            if (roles[k] === 'ouvre' && heuresPrevues() === 0) {
-              const m = document.getElementById('messageEnvoi'); m.className = 'erreur'; m.textContent = 'Choisissez d\'abord : Heure prévue.';
-              return;
+            const r = roles[k];
+            if (r === 'ouvre' && heuresPrevues() === 0) { signalerErreur('Choisissez d\'abord : Heure prévue.'); return; }
+            let justification = '';
+            if (r === 'ferme' && sortieAnticipee()) {
+              justification = document.getElementById('justification').value.trim();
+              if (!justification) { signalerErreur('Écrivez la justification avant de sortir.'); majJustification(); return; }
             }
             appliquer(k);
-            journal.push({ question: q.libelle || '', choix: libelleOpt, heure: seance.entreeLe && roles[k] === 'ouvre' ? seance.entreeLe : new Date().toISOString() });
+            journal.push({ question: q.libelle || '', choix: libelleOpt, heure: r === 'ouvre' ? seance.entreeLe : new Date().toISOString(), justification: justification });
             majBoutons();
-            signalerAction(q.libelle || '', libelleOpt, roles[k] === 'ferme');
+            majJustification();
+            if (r === 'ferme') document.getElementById('justification').value = '';
+            signalerAction(q.libelle || '', libelleOpt, r === 'ferme', justification);
           };
           boutonsQ.push(b);
           rangee.appendChild(b);
@@ -297,10 +345,11 @@
         const t = document.createElement('input'); t.type = 'text'; t.name = 'q' + i; t.required = !!q.obligatoire;
         bloc.appendChild(t);
       }
-      // Repérage du champ « nom enseignant » et du champ « Heure prévue ».
+      // Repérage du champ « nom enseignant » et du champ « Heure prévue » (par titre ou par valeurs 1H à 5H).
       const champ = bloc.querySelector('select, input[type=text], textarea');
       if (champ && (q.source === 'enseignants' || /nom|enseignant/i.test(q.libelle || ''))) champ.dataset.nom = '1';
-      if (champ && /heure/i.test(q.libelle || '')) champ.dataset.heure = '1';
+      const valeursHeure = champ && champ.tagName === 'SELECT' && Array.from(champ.options).some(o => /^\s*\d+\s*H\s*$/i.test(o.value));
+      if (champ && (/heure/i.test(q.libelle || '') || valeursHeure)) champ.dataset.heure = '1';
       zone.appendChild(bloc);
     });
   }
@@ -354,8 +403,8 @@
       const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) });
       const rep = await r.json();
       if (!rep.ok) throw new Error(rep.erreur || 'réponse refusée');
-      message.textContent = 'Merci, votre réponse a bien été enregistrée.';
       e.target.reset();
+      verrouiller();
     } catch (err) {
       message.className = 'erreur';
       message.textContent = 'Envoi impossible : ' + err.message + '. Réessayez.';
@@ -364,8 +413,8 @@
     return false;
   }
 
-  // Les délais d'heures se réévaluent toutes les minutes, même sans clic.
-  setInterval(() => blocsBoutons.forEach(b => b.majBoutons()), 60000);
+  // Les délais (heures, tiers du cours) se réévaluent toutes les 30 secondes, même sans clic.
+  setInterval(() => blocsBoutons.forEach(b => b.majBoutons()), 30000);
 
   charger();
 </script>
