@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Formulaire WT – Répondant v0.2.9-test</title>
+<title>Formulaire WT – Répondant v0.2.10-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -96,7 +96,10 @@
   }
   function signalerAction(question, choix, ferme) {
     const c = champNom();
-    const charge = { type: 'action', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString() };
+    // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
+    const reponses = {};
+    new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
+    const charge = { type: 'action', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), reponses: reponses };
     fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) })
       .then(r => r.json()).then(rep => { if (!rep.ok) throw new Error(rep.erreur || ''); })
       .catch(() => { const m = document.getElementById('messageEnvoi'); m.className = 'erreur'; m.textContent = 'Action non enregistrée : vérifiez la connexion.'; });
