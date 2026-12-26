@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.15-test -->
-<title>Formulaire WT – Répondant v0.2.15-test</title>
+<!-- Version : v0.2.16-test -->
+<title>Formulaire WT – Répondant v0.2.16-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -188,8 +188,10 @@
   function afficherBoutonGoogle() {
     if (boutonGoogleAffiche) return;
     if (!window.google || !google.accounts) { setTimeout(afficherBoutonGoogle, 300); return; }
-    google.accounts.id.initialize({ client_id: CLIENT_ID_GOOGLE, callback: connexionRecue });
+    // auto_select : si le téléphone est déjà connecté à ce compte Google, la connexion se fait toute seule (validation seulement).
+    google.accounts.id.initialize({ client_id: CLIENT_ID_GOOGLE, callback: connexionRecue, auto_select: true });
     google.accounts.id.renderButton(document.getElementById('boutonGoogle'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'fr', width: 300 });
+    google.accounts.id.prompt();
     boutonGoogleAffiche = true;
   }
 
