@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.16-test -->
-<title>Formulaire WT – Répondant v0.2.16-test</title>
+<!-- Version : v0.2.17-test -->
+<title>Formulaire WT – Répondant v0.2.17-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -56,6 +56,7 @@
       <button type="submit">Envoyer</button>
       <button type="button" class="secondaire" onclick="document.getElementById('formulaire').reset()">Effacer le formulaire</button>
       <p id="messageEnvoi" class="message"></p>
+      <p id="etatEnvoi" class="erreur"></p>
     </form>
   </div>
 
@@ -91,6 +92,74 @@
       document.getElementById('etatPosition').className = 'erreur';
     }
   }
+
+  // ---- Envoi sûr (v0.2.17) ----
+  // Chaque envoi a un numéro unique et reste dans une file, sur le téléphone, jusqu'à la confirmation du serveur.
+  // Les envois partent un par un, dans l'ordre. Le jeton Google n'est jamais gardé sur le téléphone.
+  const CLE_FILE = 'wt_envois_' + (idFormulaire || '');
+  let file = [];
+  let envoiActif = false;
+  let essais = 0;
+  let minuterie = null;
+  const attentes = {}; // numéro -> { ok, ko }, pour suivre un envoi précis
+  try { file = JSON.parse(localStorage.getItem(CLE_FILE) || '[]'); } catch (e) { file = []; }
+  function garderFile() { try { localStorage.setItem(CLE_FILE, JSON.stringify(file)); } catch (e) { /* mémoire seule */ } }
+  function numeroUnique() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  }
+  function mesEnvois() { return identite ? file.filter(x => x.email === identite.email) : []; }
+  function afficherAttente() {
+    const m = document.getElementById('etatEnvoi');
+    m.textContent = essais > 0 && mesEnvois().length ? 'Réseau ou serveur occupé : nouvel essai automatique. Gardez la page ouverte.' : '';
+  }
+  function mettreEnFile(charge) {
+    const id = charge.idEnvoi;
+    file.push({ id: id, email: identite.email, charge: charge });
+    garderFile();
+    const suivi = new Promise((ok, ko) => { attentes[id] = { ok: ok, ko: ko }; });
+    viderFile();
+    return suivi;
+  }
+  function terminer(x, erreur) {
+    file = file.filter(y => y.id !== x.id);
+    garderFile();
+    const a = attentes[x.id]; delete attentes[x.id];
+    if (a) { if (erreur) a.ko(new Error(erreur)); else a.ok(); }
+  }
+  async function viderFile() {
+    if (envoiActif) return;
+    clearTimeout(minuterie);
+    envoiActif = true;
+    let x;
+    while (identite && (x = mesEnvois()[0])) {
+      let rep = null;
+      const arret = new AbortController();
+      const delai = setTimeout(() => arret.abort(), 45000);
+      try {
+        const r = await fetch(URL_CONFIGURATION, { method: 'POST', signal: arret.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, x.charge, { idToken: identite.idToken })) });
+        rep = await r.json();
+      } catch (e) { rep = null; }
+      clearTimeout(delai);
+      if (rep && rep.ok) { essais = 0; terminer(x); continue; }
+      if (rep && rep.reconnexion) {
+        // Connexion expirée : l'envoi reste en file et repart après la reconnexion.
+        identite = null;
+        const etat = document.getElementById('etatConnexion');
+        etat.className = 'erreur'; etat.textContent = 'Connexion expirée : reconnectez-vous, votre envoi est gardé.';
+        break;
+      }
+      if (rep && !rep.reessayer) { essais = 0; terminer(x, rep.erreur || 'réponse refusée'); continue; }
+      // Attente de plus en plus longue, avec un écart au hasard pour ne pas tous revenir ensemble.
+      essais++;
+      minuterie = setTimeout(viderFile, Math.min(30000, 1000 * Math.pow(2, essais)) * (0.5 + Math.random()));
+      break;
+    }
+    envoiActif = false;
+    afficherAttente();
+  }
+  window.addEventListener('online', viderFile);
+  window.addEventListener('beforeunload', e => { if (mesEnvois().length) { e.preventDefault(); e.returnValue = ''; } });
 
   // Boutons de séance : chaque bloc sait se réinitialiser et rejouer les actions enregistrées.
   const blocsBoutons = [];
@@ -135,15 +204,13 @@
     m.className = 'erreur'; m.textContent = texte;
   }
 
-  function signalerAction(question, choix, ferme, justification) {
+  function signalerAction(idEnvoi, question, choix, ferme, justification) {
     const c = champNom();
     // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
     const reponses = {};
     new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
-    const charge = { type: 'action', idToken: identite ? identite.idToken : '', formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
-    fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) })
-      .then(r => r.json()).then(rep => { if (!rep.ok) throw new Error(rep.erreur || ''); })
-      .catch(() => signalerErreur('Action non enregistrée : vérifiez la connexion.'));
+    const charge = { type: 'action', idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
+    mettreEnFile(charge).catch(e => signalerErreur('Action refusée : ' + e.message));
   }
 
   async function chargerEtatSeance() {
@@ -181,7 +248,8 @@
         if (!rep.ok) { identite = null; etat.className = 'erreur'; etat.textContent = rep.erreur || 'Connexion refusée.'; return; }
         const nomChamp = champNom();
         if (nomChamp && !nomChamp.value.trim() && rep.nom) nomChamp.value = rep.nom;
-        chargerEtatSeance();
+        // Les envois restés en attente partent d'abord, puis on lit l'état des boutons.
+        viderFile().then(() => { if (!journal.length) chargerEtatSeance(); });
       }).catch(() => { identite = null; etat.className = 'erreur'; etat.textContent = 'Connexion impossible, réessayez.'; });
   }
 
@@ -322,12 +390,13 @@
               justification = document.getElementById('justification').value.trim();
               if (!justification) { signalerErreur('Écrivez la justification avant de sortir.'); majJustification(); return; }
             }
+            const idEnvoi = numeroUnique();
             appliquer(k);
-            journal.push({ question: q.libelle || '', choix: libelleOpt, heure: r === 'ouvre' ? seance.entreeLe : new Date().toISOString(), justification: justification });
+            journal.push({ id: idEnvoi, question: q.libelle || '', choix: libelleOpt, heure: r === 'ouvre' ? seance.entreeLe : new Date().toISOString(), justification: justification });
             majBoutons();
             majJustification();
             if (r === 'ferme') document.getElementById('justification').value = '';
-            signalerAction(q.libelle || '', libelleOpt, r === 'ferme', justification);
+            signalerAction(idEnvoi, q.libelle || '', libelleOpt, r === 'ferme', justification);
           };
           boutonsQ.push(b);
           rangee.appendChild(b);
@@ -390,7 +459,7 @@
       message.textContent = 'Connectez-vous avec Google avant d\'envoyer.';
       return false;
     }
-    const charge = { formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses, journal: journal, idToken: identite.idToken };
+    const charge = { type: 'reponse', idEnvoi: numeroUnique(), formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses, journal: journal.slice() };
     // Une question « boutons » obligatoire (dans l'éditeur) doit avoir été utilisée avant l'envoi.
     const manquant = (config.elements || []).find(el => el.typeQ === 'boutons' && el.obligatoire && !journal.some(j => j.question === (el.libelle || '')));
     if (manquant) {
@@ -401,11 +470,9 @@
     bouton.disabled = true;
     message.className = ''; message.textContent = 'Envoi en cours…';
     try {
-      // Texte brut (pas de JSON direct) pour éviter le blocage « preflight » du navigateur.
-      const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(charge) });
-      const rep = await r.json();
-      if (!rep.ok) throw new Error(rep.erreur || 'réponse refusée');
+      await mettreEnFile(charge);
       e.target.reset();
+      bouton.disabled = false; message.textContent = '';
       verrouiller();
     } catch (err) {
       message.className = 'erreur';
