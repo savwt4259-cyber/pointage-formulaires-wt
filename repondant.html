@@ -3,12 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.17-test -->
-<title>Formulaire WT – Répondant v0.2.17-test</title>
+<!-- Version : v0.2.21-test -->
+<title>Formulaire WT – Répondant v0.2.21-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
-  .banniere { width: 100%; display: block; border-radius: 8px; margin-bottom: 12px; }
+  /* Bannière : toujours entière, petite sur téléphone, plus grande sur ordinateur. */
+  .banniere { width: 100%; height: auto; max-height: 96px; object-fit: contain; display: block; border-radius: 8px; margin-bottom: 10px; }
+  @media (min-width: 700px) { .conteneur { max-width: 720px; } .banniere { max-height: 190px; margin-bottom: 14px; } }
   .carte { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
   .carte h1 { font-size: 22px; font-weight: 500; margin: 0 0 6px; }
   .carte p { margin: 6px 0; color: #555; }
@@ -17,7 +19,8 @@
   button { padding: 10px 14px; border-radius: 6px; border: 1px solid #1a5c2e; background: #1a5c2e; color: #fff; font-size: 15px; cursor: pointer; }
   button.secondaire { background: #fff; color: #1a5c2e; }
   .pied { text-align: center; font-size: 13px; color: #666; margin-top: 16px; line-height: 1.6; }
-  .masque { display: none; }
+  fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
+  .masque { display: none !important; }
   .message { color: #1a5c2e; font-weight: 500; }
   .erreur { color: #a32d2d; }
   input[type=radio], input[type=checkbox] { width: auto; padding: 0; margin: 0; }
@@ -26,6 +29,7 @@
 </head>
 <body>
 <div class="conteneur">
+  <div id="bandeauFormation" class="masque" style="background:#ef6c00;color:#fff;border-radius:8px;padding:12px;margin-bottom:12px;text-align:center;font-weight:600">🎓 PHASE DE FORMATION<br><span style="font-weight:400;font-size:14px">Ces pointages sont des essais, ils ne comptent pas.</span></div>
   <img id="imgBanniere" class="banniere masque" alt="">
 
   <!-- ÉCRAN 1 : position devant le totem -->
@@ -53,8 +57,10 @@
         <label for="justification">Justification de la sortie avant la fin prévue *</label>
         <textarea id="justification" rows="3"></textarea>
       </div>
+      <div id="blocEnvoyer">
       <button type="submit">Envoyer</button>
-      <button type="button" class="secondaire" onclick="document.getElementById('formulaire').reset()">Effacer le formulaire</button>
+      <button type="button" class="secondaire" onclick="effacerFormulaire()">Effacer le formulaire</button>
+      </div>
       <p id="messageEnvoi" class="message"></p>
       <p id="etatEnvoi" class="erreur"></p>
     </form>
@@ -114,6 +120,7 @@
     m.textContent = essais > 0 && mesEnvois().length ? 'Réseau ou serveur occupé : nouvel essai automatique. Gardez la page ouverte.' : '';
   }
   function mettreEnFile(charge) {
+    if (enFormation()) charge.phase = 'formation';
     const id = charge.idEnvoi;
     file.push({ id: id, email: identite.email, charge: charge });
     garderFile();
@@ -163,23 +170,35 @@
 
   // Boutons de séance : chaque bloc sait se réinitialiser et rejouer les actions enregistrées.
   const blocsBoutons = [];
-  let etatAction = null; // séance du bloc « Action » (le premier bloc de boutons du formulaire)
 
-  function champNom() {
-    // Le champ du nom enseignant est repéré à la création du formulaire (attribut data-nom).
-    return document.querySelector('#questions [data-nom]');
+  // Un champ d'une partie cachée (ex. enseignant quand on est à l'administration) ne compte pas.
+  function champActif(selecteur) {
+    return Array.from(document.querySelectorAll('#questions ' + selecteur)).find(c => !c.closest('fieldset[disabled]')) || null;
   }
+  function blocActif() { return blocsBoutons.find(b => !b.element.closest('fieldset[disabled]')) || null; }
+  // Question « Grade » : '' si elle n'existe pas ici, '?' si elle n'est pas encore remplie, sinon 'A' ou 'B'.
+  const CLE_GRADE = 'wt_grade_' + (idFormulaire || '');
+  function gradeChoisi() {
+    const champs = Array.from(document.querySelectorAll('#questions [data-grade]')).filter(c => !c.closest('fieldset[disabled]'));
+    if (!champs.length) return '';
+    const c = champs.find(x => x.type !== 'radio' || x.checked);
+    const m = /\b([AB])\s*$/i.exec(c ? c.value : '');
+    return m ? m[1].toUpperCase() : '?';
+  }
+  function champNom() { return champActif('[data-nom]'); }
   function nomSaisi() {
     const c = champNom();
     return !!identite && (!c || c.value.trim() !== '');
   }
   // Nombre d'heures choisies (1H à 5H), 0 si rien n'est choisi.
   function heuresPrevues() {
-    const c = document.querySelector('#questions [data-heure]');
+    const c = champActif('[data-heure]');
     if (!c) return 0;
     const m = /(\d+)/.exec(c.value || '');
     return m ? parseInt(m[1], 10) : 0;
   }
+  // Phase de formation (réglée dans l'éditeur) : aucun délai, les pointages sont des essais.
+  function enFormation() { return !!config && (config.parametres || {}).phase === 'formation'; }
   function dureePrevue() { return heuresPrevues() * 60; }
   function minutesEcoulees(seance) {
     if (!seance || !seance.entreeLe) return 0;
@@ -188,12 +207,14 @@
   // Sortie possible seulement après le tiers du cours.
   function sortieAutorisee(seance) {
     const d = dureePrevue();
+    if (enFormation() || !champActif('[data-heure]')) return !!seance && seance.ouverte;
     return !!seance && seance.ouverte && d > 0 && minutesEcoulees(seance) >= d / 3;
   }
   // Sortie avant la fin prévue : justification obligatoire.
   function sortieAnticipee() {
     const d = dureePrevue();
-    return !!etatAction && etatAction.ouverte && d > 0 && minutesEcoulees(etatAction) < d;
+    const b = blocActif();
+    return !!b && b.seance.ouverte && d > 0 && minutesEcoulees(b.seance) < d;
   }
   function majJustification() {
     const bloc = document.getElementById('blocJustification');
@@ -204,24 +225,26 @@
     m.className = 'erreur'; m.textContent = texte;
   }
 
-  function signalerAction(idEnvoi, question, choix, ferme, justification) {
+  function signalerAction(idEnvoi, question, choix, ferme, justification, direct) {
     const c = champNom();
     // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
     const reponses = {};
     new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
-    const charge = { type: 'action', idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
-    mettreEnFile(charge).catch(e => signalerErreur('Action refusée : ' + e.message));
+    const charge = { type: 'action', direct: !!direct, idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
+    const suivi = mettreEnFile(charge);
+    suivi.then(() => { if (direct) { prevenirClasseur(); verrouiller(choix + ' : c\'est enregistré.'); } })
+      .catch(e => { signalerErreur('Action refusée : ' + e.message); if (direct) { envoiDirectEnCours = false; chargerEtatSeance(); } });
   }
 
+  let envoiDirectEnCours = false;
   async function chargerEtatSeance() {
     const c = champNom();
-    if (!c) return;
-    const nom = c.value.trim();
+    const nom = c ? c.value.trim() : '';
     blocsBoutons.forEach(b => b.reinit());
-    if (nom && identite) {
+    if ((nom || !c) && identite) {
       try {
         // Le nom part dans le corps de la requête, jamais dans l'adresse.
-        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', idToken: identite.idToken, formulaire: idFormulaire, lieu: idLieu, enseignant: nom }) });
+        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', phase: enFormation() ? 'formation' : '', idToken: identite.idToken, formulaire: idFormulaire, lieu: idLieu, enseignant: nom }) });
         const rep = await r.json();
         (rep.actions || []).forEach(a => {
           const bloc = blocsBoutons.find(b => b.question === a.question);
@@ -263,21 +286,109 @@
     boutonGoogleAffiche = true;
   }
 
+  // Prévient le classeur (ex. Baba) qu'un pointage vient d'arriver : il le traite aussitôt.
+  // Aucune donnée n'est transmise. Si ce signal se perd, le classeur reprend le pointage tout seul.
+  function prevenirClasseur() {
+    const url = config.traitement || '';
+    if (enFormation() || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return;
+    try {
+      if (navigator.sendBeacon && navigator.sendBeacon(url, 'nouveau')) return;
+      fetch(url, { method: 'POST', mode: 'no-cors', keepalive: true, body: 'nouveau' }).catch(() => {});
+    } catch (e) { /* le classeur reprendra seul */ }
+  }
+
   // Après l'envoi : la page se verrouille, il faut scanner de nouveau le QR code.
-  function verrouiller() {
+  function verrouiller(texte) {
     identite = null; position = null; journal.length = 0;
     document.getElementById('ecranFormulaire').classList.add('masque');
     document.getElementById('ecranPosition').classList.remove('masque');
-    document.getElementById('titreLieu').textContent = 'Merci, à bientôt';
+    document.getElementById('titreLieu').textContent = texte || 'Merci, à bientôt';
     document.getElementById('btnPosition').classList.add('masque');
     const etat = document.getElementById('etatPosition');
     etat.className = ''; etat.textContent = 'Pour une nouvelle action, scannez à nouveau le QR code du lieu.';
   }
 
+  // Bannière importée dans l'éditeur : chargée après le formulaire, puis gardée sur le téléphone.
+  function montrerBanniere(source) {
+    const img = document.getElementById('imgBanniere');
+    img.onerror = () => img.classList.add('masque');
+    img.onload = () => img.classList.remove('masque');
+    img.src = source;
+  }
+  async function chargerBanniere(valeur) {
+    if (!valeur) return;
+    if (/^https:\/\//.test(valeur)) { montrerBanniere(valeur); return; }
+    if (!/^interne:/.test(valeur)) return;
+    const cle = 'wt_banniere_' + idFormulaire;
+    try {
+      const g = JSON.parse(localStorage.getItem(cle) || '{}');
+      if (g.v === valeur && g.image) { montrerBanniere(g.image); return; }
+    } catch (e) { /* pas de mémoire : on télécharge */ }
+    try {
+      const r = await fetch(URL_CONFIGURATION + '?action=banniere&f=' + encodeURIComponent(idFormulaire));
+      const rep = await r.json();
+      if (!/^data:image\/(webp|jpeg|png);base64,/.test(rep.image || '')) return;
+      montrerBanniere(rep.image);
+      try { localStorage.setItem(cle, JSON.stringify({ v: valeur, image: rep.image })); } catch (e) { /* mémoire pleine */ }
+    } catch (e) { /* la bannière ne doit jamais bloquer le pointage */ }
+  }
+
+  // ---- Parties du formulaire (sections) et aiguillage selon la réponse ----
+  const groupes = [];
+  const suites = {}; // question -> option choisie
+  const CLE_PROFIL = 'wt_profil_' + (idFormulaire || '');
+
+  function choisirSuite(index, option) {
+    suites[index] = option;
+    const q = groupes.flatMap(g => g.questions).find(x => x.index === index);
+    if (!q || !q.options.some(o => o && o.aller)) return;
+    try { localStorage.setItem(CLE_PROFIL, JSON.stringify({ q: index, o: option })); } catch (e) { /* sans mémoire */ }
+    majParties();
+  }
+  // La personne retrouve son choix de la dernière fois (Enseignant ou Administration).
+  function rappelerProfil() {
+    Object.keys(suites).forEach(k => delete suites[k]);
+    try {
+      const m = JSON.parse(localStorage.getItem(CLE_PROFIL) || 'null');
+      const c = m && document.querySelector('#questions [data-aiguille="' + Number(m.q) + '"][data-option="' + Number(m.o) + '"]');
+      if (c) { c.checked = true; suites[m.q] = m.o; }
+    } catch (e) { /* sans mémoire */ }
+  }
+  function majParties() {
+    const branche = groupes.some(g => g.aller || g.questions.some(q => q.options.some(o => o && o.aller)));
+    const visibles = new Set();
+    let attente = false;
+    if (!branche) groupes.forEach(g => visibles.add(g));
+    let k = 0;
+    while (branche && k >= 0 && k < groupes.length && !visibles.has(groupes[k])) {
+      const g = groupes[k];
+      visibles.add(g);
+      let vers = g.aller;
+      g.questions.forEach(q => {
+        if (!q.options.some(o => o && o.aller)) return;
+        const o = q.options[suites[q.index]];
+        if (!o) attente = true; else if (o.aller) vers = o.aller;
+      });
+      if (attente || vers === 'FIN') break;
+      k = vers ? groupes.findIndex(x => x.id === vers) : k + 1;
+    }
+    groupes.forEach(g => { const v = visibles.has(g); g.element.disabled = !v; g.element.classList.toggle('masque', !v); });
+    const b = blocActif();
+    document.getElementById('blocEnvoyer').classList.toggle('masque', attente || (!!b && b.direct));
+    blocsBoutons.forEach(x => x.majBoutons());
+  }
+  function effacerFormulaire() {
+    document.getElementById('formulaire').reset();
+    try { localStorage.removeItem(CLE_PROFIL); localStorage.removeItem(CLE_GRADE); } catch (e) { /* sans mémoire */ }
+    rappelerProfil();
+    majParties();
+  }
+
   function appliquerConfig() {
     const pr = config.presentation || {};
     document.body.style.fontFamily = pr.police || 'Roboto, Arial, sans-serif';
-    if (pr.banniere) { const img = document.getElementById('imgBanniere'); img.onerror = () => img.classList.add('masque'); img.src = pr.banniere; img.classList.remove('masque'); }
+    chargerBanniere(pr.banniere);
+    document.getElementById('bandeauFormation').classList.toggle('masque', !enFormation());
     const lieu = (config.lieux || []).find(l => l.id === idLieu);
     document.getElementById('titreLieu').textContent = lieu ? 'Placez-vous devant le totem : ' + (lieu.nom || '') : 'Placez-vous devant le totem';
     document.getElementById('titreFormulaire').textContent = config.titre || '';
@@ -287,15 +398,24 @@
     const zone = document.getElementById('questions');
     zone.innerHTML = '';
     blocsBoutons.length = 0;
-    etatAction = null;
+    groupes.length = 0;
     // Quand le nom ou l'heure change, on remet les boutons à jour (et on relit la séance pour le nom).
     zone.addEventListener('change', e => {
-      if (e.target.dataset && e.target.dataset.nom) chargerEtatSeance();
+      if (e.target.dataset && e.target.dataset.grade) { try { localStorage.setItem(CLE_GRADE, e.target.value); } catch (err) { /* sans mémoire */ } }
+      if (e.target.dataset && e.target.dataset.aiguille) { choisirSuite(+e.target.dataset.aiguille, +e.target.dataset.option); chargerEtatSeance(); }
+      else if (e.target.dataset && e.target.dataset.nom) chargerEtatSeance();
       else { blocsBoutons.forEach(b => b.majBoutons()); majJustification(); }
     });
     // v0.2.2 : lit « elements » (éditeur v0.3) et garde « questions » (anciennes versions).
     const elements = config.elements || (config.questions || []).map(q => Object.assign({ type: 'question', typeQ: q.type === 'liste' ? 'liste' : 'court' }, q));
     const texteOption = o => (typeof o === 'string' ? o : (o && o.libelle) || '');
+    const nouveauGroupe = section => {
+      const f = document.createElement('fieldset');
+      zone.appendChild(f);
+      groupes.push({ id: section ? section.id : '', aller: section ? section.aller || '' : '', element: f, questions: [] });
+      return f;
+    };
+    let conteneur = nouveauGroupe(null);
     elements.forEach((q, i) => {
       const bloc = document.createElement('div');
       bloc.style.marginBottom = '12px';
@@ -304,9 +424,11 @@
         libelle.textContent = q.titre || '';
         libelle.style.fontSize = '18px'; libelle.style.color = '#222'; libelle.style.fontWeight = '600';
         bloc.appendChild(libelle);
-        zone.appendChild(bloc);
+        conteneur = nouveauGroupe(q);
+        conteneur.appendChild(bloc);
         return;
       }
+      groupes[groupes.length - 1].questions.push({ index: i, options: q.options || [] });
       libelle.textContent = (q.libelle || '') + (q.obligatoire ? ' *' : '');
       bloc.appendChild(libelle);
       if (q.description) {
@@ -327,6 +449,7 @@
           const lab = document.createElement('label'); lab.style.display = 'flex'; lab.style.alignItems = 'center'; lab.style.gap = '8px'; lab.style.fontWeight = 'normal'; lab.style.margin = '6px 0';
           const c = document.createElement('input');
           c.type = type === 'choix' ? 'radio' : 'checkbox'; c.name = 'q' + i; c.value = texteOption(o); c.required = !!q.obligatoire && type === 'choix' && k === 0;
+          if (type === 'choix' && (q.options || []).some(x => x && x.aller)) { c.dataset.aiguille = i; c.dataset.option = k; }
           lab.appendChild(c); lab.appendChild(document.createTextNode(' ' + texteOption(o)));
           bloc.appendChild(lab);
         });
@@ -337,18 +460,24 @@
         rangee.style.display = 'flex'; rangee.style.gap = '8px'; rangee.style.flexWrap = 'wrap';
         const opts = q.options || [];
         const n = opts.length;
-        const roles = opts.map((o, k) => (o && o.role) || (k === 0 ? 'ouvre' : (k === n - 1 ? 'ferme' : 'unefois')));
         const libelles = opts.map(texteOption);
+        const roles = opts.map((o, k) => (o && o.role) || (k === 0 ? 'ouvre' : (k === n - 1 ? 'ferme' : (/^\s*pause/i.test(libelles[k]) ? 'pause' : (/^\s*repr/i.test(libelles[k]) ? 'reprise' : 'unefois')))));
         const seance = { ouverte: false, faits: {}, actif: {}, entreeLe: null };
-        if (!etatAction) etatAction = seance;
         const boutonsQ = [];
         const reinitAlterne = () => roles.forEach((r, k) => { if (r === 'alterne') seance.actif[k] = (roles[k - 1] !== 'alterne'); });
         const actifBouton = k => {
           const r = roles[k];
           const d = dureePrevue();
           // Présence : seulement pour les cours de 3, 4 ou 5 heures.
-          if (/pr[ée]sence/i.test(libelles[k] || '') && heuresPrevues() < 3) return false;
+          if (!enFormation() && /pr[ée]sence/i.test(libelles[k] || '') && heuresPrevues() < 3) return false;
           // Entrée : heure obligatoire ; possible si aucune entrée ouverte, ou une fois la durée prévue écoulée.
+          if (envoiDirectEnCours || gradeChoisi() === '?') return false;
+          // Grade B : Pause et Reprise restent grises.
+          if ((r === 'pause' || r === 'reprise') && gradeChoisi() === 'B') return false;
+          // Sans question « Heure prévue » (administration) : une arrivée par jour, tant que le départ n'est pas pointé.
+          if (r === 'ouvre' && !champActif('[data-heure]')) return !seance.ouverte || new Date(seance.entreeLe).toDateString() !== new Date().toDateString();
+          if (r === 'pause') return seance.ouverte && !seance.faits[k];
+          if (r === 'reprise') return seance.ouverte && !seance.faits[k] && !!seance.faits[roles.indexOf('pause')];
           if (r === 'ouvre') return heuresPrevues() > 0 && (!seance.ouverte || (d > 0 && minutesEcoulees(seance) >= d));
           // Sortie : possible après le tiers du cours.
           if (r === 'ferme') return sortieAutorisee(seance);
@@ -363,9 +492,9 @@
         // Applique un clic, ou une action rejouée depuis l'enregistrement, sans rien envoyer.
         const appliquer = (k, quand) => {
           const r = roles[k];
-          if (r === 'ouvre') { seance.ouverte = true; seance.entreeLe = quand || new Date().toISOString(); reinitAlterne(); }
+          if (r === 'ouvre') { seance.faits = {}; seance.ouverte = true; seance.entreeLe = quand || new Date().toISOString(); reinitAlterne(); }
           else if (r === 'ferme') { seance.ouverte = false; seance.entreeLe = null; seance.faits = {}; seance.actif = {}; reinitAlterne(); }
-          else if (r === 'unefois') seance.faits[k] = true;
+          else if (r === 'unefois' || r === 'pause' || r === 'reprise') seance.faits[k] = true;
           else {
             seance.actif[k] = false;
             const partenaire = roles[k + 1] === 'alterne' ? k + 1 : k - 1;
@@ -373,30 +502,37 @@
           }
         };
         const reinit = () => { seance.ouverte = false; seance.entreeLe = null; seance.faits = {}; seance.actif = {}; reinitAlterne(); };
-        blocsBoutons.push({ question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => { majBoutons(); majJustification(); } });
+        blocsBoutons.push({ element: rangee, seance: seance, direct: !!q.envoiDirect, question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => { majBoutons(); majJustification(); } });
         reinitAlterne();
         opts.forEach((o, k) => {
           const libelleOpt = libelles[k];
           const b = document.createElement('button');
           b.type = 'button';
           b.textContent = libelleOpt;
-          Object.assign(b.style, { flex: '1 1 0', minWidth: '100px', padding: '16px 8px', fontSize: '17px', color: '#fff', border: 'none', borderRadius: '8px' });
+          Object.assign(b.style, { flex: '1 1 0', minWidth: n === 4 ? 'calc(50% - 4px)' : '100px', padding: '16px 8px', fontSize: '17px', color: '#fff', border: 'none', borderRadius: '8px' });
           b.onclick = () => {
             if (!nomSaisi()) return;
             const r = roles[k];
-            if (r === 'ouvre' && heuresPrevues() === 0) { signalerErreur('Choisissez d\'abord : Heure prévue.'); return; }
+            if (r === 'ouvre' && champActif('[data-heure]') && heuresPrevues() === 0) { signalerErreur('Choisissez d\'abord : Heure prévue.'); return; }
             let justification = '';
             if (r === 'ferme' && sortieAnticipee()) {
               justification = document.getElementById('justification').value.trim();
-              if (!justification) { signalerErreur('Écrivez la justification avant de sortir.'); majJustification(); return; }
+              // En formation, le champ est montré mais reste facultatif.
+              if (!justification && !enFormation()) { signalerErreur('Écrivez la justification avant de sortir.'); majJustification(); return; }
             }
             const idEnvoi = numeroUnique();
             appliquer(k);
+            choisirSuite(i, k);
+            if (q.envoiDirect) {
+              envoiDirectEnCours = true;
+              const m = document.getElementById('messageEnvoi');
+              m.className = 'message'; m.textContent = 'Envoi en cours…';
+            }
             journal.push({ id: idEnvoi, question: q.libelle || '', choix: libelleOpt, heure: r === 'ouvre' ? seance.entreeLe : new Date().toISOString(), justification: justification });
             majBoutons();
             majJustification();
             if (r === 'ferme') document.getElementById('justification').value = '';
-            signalerAction(idEnvoi, q.libelle || '', libelleOpt, r === 'ferme', justification);
+            signalerAction(idEnvoi, q.libelle || '', libelleOpt, r === 'ferme', justification, q.envoiDirect);
           };
           boutonsQ.push(b);
           rangee.appendChild(b);
@@ -418,11 +554,22 @@
       }
       // Repérage du champ « nom enseignant » et du champ « Heure prévue » (par titre ou par valeurs 1H à 5H).
       const champ = bloc.querySelector('select, input[type=text], textarea');
+      // Le grade choisi la dernière fois est repris.
+      if (/grade/i.test(q.libelle || '')) {
+        let garde = ''; try { garde = localStorage.getItem(CLE_GRADE) || ''; } catch (e) { /* sans mémoire */ }
+        bloc.querySelectorAll('select, input[type=radio]').forEach(c => {
+          c.dataset.grade = '1';
+          if (!garde) return;
+          if (c.type === 'radio') c.checked = c.value === garde; else c.value = garde;
+        });
+      }
       if (champ && (q.source === 'enseignants' || /nom|enseignant/i.test(q.libelle || ''))) champ.dataset.nom = '1';
       const valeursHeure = champ && champ.tagName === 'SELECT' && Array.from(champ.options).some(o => /^\s*\d+\s*H\s*$/i.test(o.value));
       if (champ && (/heure/i.test(q.libelle || '') || valeursHeure)) champ.dataset.heure = '1';
-      zone.appendChild(bloc);
+      conteneur.appendChild(bloc);
     });
+    rappelerProfil();
+    majParties();
   }
 
   function capturerPosition() {
@@ -461,7 +608,8 @@
     }
     const charge = { type: 'reponse', idEnvoi: numeroUnique(), formulaire: idFormulaire, lieu: idLieu, position: position, reponses: reponses, journal: journal.slice() };
     // Une question « boutons » obligatoire (dans l'éditeur) doit avoir été utilisée avant l'envoi.
-    const manquant = (config.elements || []).find(el => el.typeQ === 'boutons' && el.obligatoire && !journal.some(j => j.question === (el.libelle || '')));
+    const actives = groupes.filter(g => !g.element.disabled).flatMap(g => g.questions.map(q => q.index));
+    const manquant = (config.elements || []).find((el, k) => actives.includes(k) && el.typeQ === 'boutons' && el.obligatoire && !journal.some(j => j.question === (el.libelle || '')));
     if (manquant) {
       message.className = 'erreur';
       message.textContent = 'Choisissez d\'abord : ' + (manquant.libelle || 'une action') + '.';
@@ -471,6 +619,7 @@
     message.className = ''; message.textContent = 'Envoi en cours…';
     try {
       await mettreEnFile(charge);
+      prevenirClasseur();
       e.target.reset();
       bouton.disabled = false; message.textContent = '';
       verrouiller();
