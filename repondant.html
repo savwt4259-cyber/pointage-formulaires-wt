@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.21-test -->
-<title>Formulaire WT – Répondant v0.2.21-test</title>
+<!-- Version : v0.2.22-test -->
+<title>Formulaire WT – Répondant v0.2.22-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -179,6 +179,8 @@
   // Question « Grade » : '' si elle n'existe pas ici, '?' si elle n'est pas encore remplie, sinon 'A' ou 'B'.
   const CLE_GRADE = 'wt_grade_' + (idFormulaire || '');
   function gradeChoisi() {
+    // Le grade écrit dans la feuille de l'établissement passe toujours en premier.
+    if (identite && identite.grade) return identite.grade;
     const champs = Array.from(document.querySelectorAll('#questions [data-grade]')).filter(c => !c.closest('fieldset[disabled]'));
     if (!champs.length) return '';
     const c = champs.find(x => x.type !== 'radio' || x.checked);
@@ -269,6 +271,7 @@
     fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'profil', formulaire: idFormulaire, idToken: identite.idToken }) })
       .then(r => r.json()).then(rep => {
         if (!rep.ok) { identite = null; etat.className = 'erreur'; etat.textContent = rep.erreur || 'Connexion refusée.'; return; }
+        if (identite) identite.grade = /^[AB]$/.test(rep.grade || '') ? rep.grade : '';
         const nomChamp = champNom();
         if (nomChamp && !nomChamp.value.trim() && rep.nom) nomChamp.value = rep.nom;
         // Les envois restés en attente partent d'abord, puis on lit l'état des boutons.
