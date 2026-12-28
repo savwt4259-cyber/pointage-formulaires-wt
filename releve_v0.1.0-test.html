@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<!--
+  Formulaires WT - Relevé des positions
+  Fichier : releve.html    Version : v0.1.0-test
+  Prend la position de chaque salle sur place, avec son nom, puis l'exporte en Excel.
+  Les positions restent sur ce téléphone tant qu'elles ne sont pas exportées.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Relevé des positions - Formulaires WT</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef2f8;font-family:Arial,sans-serif;color:#1c2430;padding:12px}
+main{max-width:560px;margin:0 auto}
+.carte{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 6px rgba(0,0,0,.07)}
+.tete{border-top:8px solid #1f55a5}
+h1{font-size:21px;margin:0 0 4px;color:#1f55a5}
+p{margin:0 0 6px;color:#555;line-height:1.4;font-size:15px}
+label{display:block;font-weight:700;margin:12px 0 6px}
+input{width:100%;font-size:17px;padding:13px;border:1px solid #b9c3d3;border-radius:8px}
+button{font-size:16px;padding:13px;border-radius:8px;border:1px solid #1f55a5;background:#fff;color:#1f55a5}
+button.plein{background:#1f55a5;color:#fff;font-weight:700;width:100%;font-size:18px;padding:16px;margin-top:14px}
+button:disabled{opacity:.5}
+.deux{display:flex;gap:8px;flex-wrap:wrap}.deux button{flex:1 1 150px}
+#etat{margin-top:12px;font-weight:700;min-height:22px}
+.erreur{color:#b3261e}.ok{color:#1e6b3a}.attention{color:#9a5b00}
+.ligne{display:flex;gap:8px;align-items:center;border-top:1px solid #e4e9f1;padding:10px 0}
+.ligne div{flex:1;min-width:0}.ligne b{display:block;overflow-wrap:anywhere}
+.ligne small{color:#666;display:block}
+.ligne button{padding:8px 10px}
+footer{text-align:center;font-size:12px;color:#777;padding:8px}
+</style>
+</head>
+<body>
+<main>
+  <div class="carte tete">
+    <h1>📍 Relevé des positions</h1>
+    <p>Tenez-vous devant le totem de la salle, attendez que la mesure se termine, puis passez à la salle suivante.</p>
+    <label for="etablissement">Établissement 🏫</label>
+    <input id="etablissement" placeholder="ex. Collège Nord-Sud de Baba">
+    <label for="nom">Nom de la salle ou du lieu 🚪</label>
+    <input id="nom" list="noms" placeholder="ex. Salle _ 07" autocomplete="off">
+    <datalist id="noms"></datalist>
+    <button id="prendre" class="plein">📍 Prendre la position</button>
+    <div id="etat" role="status"></div>
+  </div>
+  <div class="carte">
+    <b id="compte"></b>
+    <div id="liste"></div>
+    <div class="deux" style="margin-top:12px">
+      <button id="excel">📊 Fichier Excel</button>
+      <button id="copier">📋 Copier pour la feuille</button>
+      <button id="vider">🗑️ Tout effacer</button>
+    </div>
+  </div>
+  <footer>Will-Technologie, v0.1.0-test</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const CLE = 'wt_releve_positions';
+const DUREE_MAX = 25000, DUREE_MIN = 10000, PRECISION_VOULUE = 6, PRECISION_FAIBLE = 20;
+const NOMS = ['Salle _ 01', 'Salle _ 02', 'Salle _ 03', 'Salle _ 04', 'Salle _ 05', 'Salle _ 06', 'Salle _ 07', 'Salle Informatique', 'Labo _ 01 SVT', 'Labo _ 02 PC', 'Administration', 'Terrain de Sports'];
+let etatReleve = { etablissement: '', points: [] };
+try { etatReleve = Object.assign(etatReleve, JSON.parse(localStorage.getItem(CLE) || '{}')); } catch (e) { /* sans mémoire */ }
+const garder = () => { try { localStorage.setItem(CLE, JSON.stringify(etatReleve)); } catch (e) { /* sans mémoire */ } };
+const dire = (texte, classe) => { $('etat').textContent = texte; $('etat').className = classe || ''; };
+const lien = p => 'https://www.google.com/maps?q=' + p.lat.toFixed(7) + ',' + p.lng.toFixed(7);
+
+function distance(a, b) {
+  const r = d => d * Math.PI / 180;
+  const h = Math.pow(Math.sin(r(b.lat - a.lat) / 2), 2) + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.pow(Math.sin(r(b.lng - a.lng) / 2), 2);
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+
+/** Moyenne des meilleures mesures : une mesure précise compte plus qu'une mesure floue. */
+function moyenne(mesures) {
+  const meilleure = Math.min.apply(null, mesures.map(m => m.precision));
+  const bonnes = mesures.filter(m => m.precision <= meilleure * 1.5);
+  let sp = 0, la = 0, ln = 0;
+  bonnes.forEach(m => { const p = 1 / Math.pow(Math.max(m.precision, 1), 2); sp += p; la += p * m.lat; ln += p * m.lng; });
+  return { lat: la / sp, lng: ln / sp, precision: Math.round(meilleure), mesures: bonnes.length };
+}
+
+function mesurer() {
+  return new Promise((ok, non) => {
+    if (!navigator.geolocation) return non(new Error('Ce téléphone ne donne pas sa position.'));
+    const mesures = [], debut = Date.now();
+    let suivi = null, tic = null;
+    const finir = () => {
+      navigator.geolocation.clearWatch(suivi); clearInterval(tic);
+      if (mesures.length) ok(moyenne(mesures)); else non(new Error('Aucune position reçue. Allez près d\'une porte ou dehors, puis réessayez.'));
+    };
+    // maximumAge 0 : jamais une ancienne position gardée par le téléphone.
+    suivi = navigator.geolocation.watchPosition(p => {
+      if (p.timestamp && p.timestamp < debut - 2000) return;
+      mesures.push({ lat: p.coords.latitude, lng: p.coords.longitude, precision: p.coords.accuracy || 999 });
+    }, e => {
+      if (e.code === 1) { clearInterval(tic); navigator.geolocation.clearWatch(suivi); non(new Error('Position refusée. Autorisez la localisation pour ce site, puis réessayez.')); }
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: DUREE_MAX });
+    tic = setInterval(() => {
+      const t = Date.now() - debut;
+      const m = mesures.length ? Math.round(Math.min.apply(null, mesures.map(x => x.precision))) : null;
+      dire('⏳ Ne bougez pas… ' + Math.ceil((DUREE_MAX - t) / 1000) + ' s' + (m === null ? '' : ', précision ' + m + ' m'));
+      if (t >= DUREE_MAX || (t >= DUREE_MIN && m !== null && m <= PRECISION_VOULUE)) finir();
+    }, 500);
+  });
+}
+
+$('prendre').addEventListener('click', async () => {
+  const nom = $('nom').value.trim();
+  if (!nom) { dire('Écrivez d\'abord le nom de la salle.', 'erreur'); $('nom').focus(); return; }
+  const ancien = etatReleve.points.findIndex(p => p.nom.toLowerCase() === nom.toLowerCase());
+  if (ancien !== -1 && !confirm('« ' + nom + ' » est déjà relevé. Remplacer sa position ?')) return;
+  $('prendre').disabled = true;
+  try {
+    const m = await mesurer();
+    const point = { nom: nom, lat: m.lat, lng: m.lng, precision: m.precision, mesures: m.mesures, quand: new Date().toISOString() };
+    const jumeau = etatReleve.points.find((p, i) => i !== ancien && distance(p, point) < 0.5);
+    if (ancien !== -1) etatReleve.points[ancien] = point; else etatReleve.points.push(point);
+    garder(); afficher();
+    $('nom').value = '';
+    if (jumeau) dire('⚠️ ' + nom + ' a la même position que ' + jumeau.nom + '. Marchez quelques mètres et recommencez.', 'attention');
+    else if (m.precision > PRECISION_FAIBLE) dire('⚠️ ' + nom + ' enregistré, mais peu précis (' + m.precision + ' m). Recommencez près de la porte.', 'attention');
+    else dire('✅ ' + nom + ' enregistré, précision ' + m.precision + ' m.', 'ok');
+  } catch (e) { dire(e.message, 'erreur'); }
+  $('prendre').disabled = false;
+});
+
+function afficher() {
+  const n = etatReleve.points.length;
+  $('compte').textContent = n ? n + (n > 1 ? ' positions relevées' : ' position relevée') : 'Aucune position pour le moment';
+  ['excel', 'copier', 'vider'].forEach(id => { $(id).disabled = !n; });
+  const zone = $('liste'); zone.innerHTML = '';
+  etatReleve.points.forEach((p, i) => {
+    const l = document.createElement('div'); l.className = 'ligne';
+    const d = document.createElement('div');
+    const b = document.createElement('b'); b.textContent = p.nom;
+    const s = document.createElement('small'); s.textContent = p.lat.toFixed(6) + ', ' + p.lng.toFixed(6) + ' · précision ' + p.precision + ' m';
+    const a = document.createElement('a'); a.href = lien(p); a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Voir sur la carte'; a.style.fontSize = '14px';
+    d.append(b, s, a);
+    const x = document.createElement('button'); x.textContent = '🗑️'; x.title = 'Supprimer ' + p.nom;
+    x.addEventListener('click', () => { if (confirm('Supprimer « ' + p.nom + ' » ?')) { etatReleve.points.splice(i, 1); garder(); afficher(); } });
+    l.append(d, x); zone.appendChild(l);
+  });
+  const pris = etatReleve.points.map(p => p.nom);
+  $('noms').innerHTML = '';
+  NOMS.filter(x => !pris.includes(x)).forEach(x => { const o = document.createElement('option'); o.value = x; $('noms').appendChild(o); });
+}
+
+// ---------- Fichier Excel (.xlsx), fabriqué ici, sans connexion ----------
+const TITRES = ['Salle', 'Lien de la position', 'Observation', 'Latitude', 'Longitude', 'Précision (m)', 'Relevé le', 'Établissement'];
+const lignes = () => etatReleve.points.map(p => [p.nom, lien(p), '', +p.lat.toFixed(7), +p.lng.toFixed(7), p.precision, new Date(p.quand).toLocaleString('fr-FR'), etatReleve.etablissement]);
+
+const TABLE_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = o => { let c = 0xFFFFFFFF; for (let i = 0; i < o.length; i++) c = TABLE_CRC[(c ^ o[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+
+function zip(fichiers) {
+  const enc = new TextEncoder(), morceaux = [], centre = [];
+  let position = 0;
+  const bloc = (taille, champs) => { const b = new Uint8Array(taille), v = new DataView(b.buffer); champs.forEach(([o, n, x]) => (n === 2 ? v.setUint16(o, x, true) : v.setUint32(o, x, true))); return b; };
+  fichiers.forEach(([nom, texte]) => {
+    const n = enc.encode(nom), d = enc.encode(texte), c = crc32(d);
+    const tete = bloc(30, [[0, 4, 0x04034b50], [4, 2, 20], [6, 2, 0x0800], [12, 2, 0x21], [14, 4, c], [18, 4, d.length], [22, 4, d.length], [26, 2, n.length]]);
+    morceaux.push(tete, n, d);
+    centre.push(bloc(46, [[0, 4, 0x02014b50], [4, 2, 20], [6, 2, 20], [8, 2, 0x0800], [14, 2, 0x21], [16, 4, c], [20, 4, d.length], [24, 4, d.length], [28, 2, n.length], [42, 4, position]]), n);
+    position += 30 + n.length + d.length;
+  });
+  const taille = centre.reduce((t, x) => t + x.length, 0);
+  return new Blob(morceaux.concat(centre, [bloc(22, [[0, 4, 0x06054b50], [8, 2, fichiers.length], [10, 2, fichiers.length], [12, 4, taille], [16, 4, position]])]),
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+function classeur() {
+  const x = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+  const cellule = (v, l, c, gras) => {
+    const ref = String.fromCharCode(65 + c) + l, st = gras ? ' s="1"' : '';
+    return typeof v === 'number' ? '<c r="' + ref + '"' + st + '><v>' + v + '</v></c>' : '<c r="' + ref + '" t="inlineStr"' + st + '><is><t>' + x(v) + '</t></is></c>';
+  };
+  const rangs = [TITRES].concat(lignes()).map((r, i) => '<row r="' + (i + 1) + '">' + r.map((v, c) => cellule(v, i + 1, c, i === 0)).join('') + '</row>').join('');
+  const E = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', P = 'http://schemas.openxmlformats.org/package/2006/';
+  const T = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  return zip([
+    ['[Content_Types].xml', E + '<Types xmlns="' + P + 'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' + T + 'sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="' + T + 'worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="' + T + 'styles+xml"/></Types>'],
+    ['_rels/.rels', E + '<Relationships xmlns="' + P + 'relationships"><Relationship Id="rId1" Type="' + R + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', E + '<workbook xmlns="' + M + '" xmlns:r="' + R + '"><sheets><sheet name="Salles" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', E + '<Relationships xmlns="' + P + 'relationships"><Relationship Id="rId1" Type="' + R + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + R + '/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/styles.xml', E + '<styleSheet xmlns="' + M + '"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf fontId="0"/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>'],
+    ['xl/worksheets/sheet1.xml', E + '<worksheet xmlns="' + M + '"><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="52" customWidth="1"/><col min="3" max="8" width="18" customWidth="1"/></cols><sheetData>' + rangs + '</sheetData></worksheet>']
+  ]);
+}
+
+$('excel').addEventListener('click', async () => {
+  const nom = ('Positions ' + (etatReleve.etablissement || 'etablissement')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 _-]+/g, ' ').trim().replace(/\s+/g, '_') + '.xlsx';
+  const f = new File([classeur()], nom, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  // Sur téléphone : partage direct (WhatsApp, Drive, mail). Sinon : téléchargement.
+  if (navigator.canShare && navigator.canShare({ files: [f] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [f], title: nom }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  dire('Fichier prêt : ' + nom, 'ok');
+});
+$('copier').addEventListener('click', async () => {
+  const t = etatReleve.points.map(p => p.nom + '\t' + lien(p)).join('\n');
+  try { await navigator.clipboard.writeText(t); dire('Copié. Collez dans l\'onglet « Salles », colonnes A et B.', 'ok'); }
+  catch (e) { dire('Copie impossible ici. Utilisez le fichier Excel.', 'erreur'); }
+});
+$('vider').addEventListener('click', () => { if (confirm('Effacer toutes les positions de ce téléphone ? Exportez-les avant.')) { etatReleve.points = []; garder(); afficher(); dire(''); } });
+$('etablissement').value = etatReleve.etablissement;
+$('etablissement').addEventListener('input', e => { etatReleve.etablissement = e.target.value.trim(); garder(); });
+afficher();
+</script>
+</body>
+</html>
