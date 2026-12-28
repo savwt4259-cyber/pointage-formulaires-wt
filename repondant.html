@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.22-test -->
-<title>Formulaire WT – Répondant v0.2.22-test</title>
+<!-- Version : v0.2.23-test -->
+<title>Formulaire WT – Répondant v0.2.23-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -35,7 +35,7 @@
   <!-- ÉCRAN 1 : position devant le totem -->
   <div id="ecranPosition" class="carte">
     <h1 id="titreLieu">Placez-vous devant le totem</h1>
-    <p>Le formulaire s'affiche après l'envoi de votre position.</p>
+    <p id="aidePosition">Le formulaire s'affiche après l'envoi de votre position.</p>
     <p id="etatPosition"></p>
     <button id="btnPosition" onclick="capturerPosition()">Envoyer ma position</button>
   </div>
@@ -44,12 +44,14 @@
   <div id="ecranFormulaire" class="masque">
     <div class="carte">
       <h1 id="titreFormulaire"></h1>
+      <p id="lieuFormulaire" class="message"></p>
       <p id="descriptionFormulaire"></p>
       <p class="erreur" id="messageObligatoire"></p>
     </div>
     <div class="carte">
       <p id="etatConnexion">Connectez-vous avec votre compte Google pour pouvoir envoyer.</p>
       <div id="boutonGoogle"></div>
+      <button type="button" id="btnCompte" class="secondaire masque" onclick="changerCompte()">Ce n'est pas moi, changer de compte 🔄</button>
     </div>
     <form id="formulaire" class="carte" onsubmit="return envoyer(event)">
       <div id="questions"></div>
@@ -114,6 +116,70 @@
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
   }
+  // ---- Téléphone reconnu (v0.2.23) ----
+  // Après la première connexion Google, le serveur donne un jeton signé, gardé 90 jours sur le téléphone.
+  const CLE_SESSION = 'wt_session';
+  function preuve() { return identite.idToken ? { idToken: identite.idToken } : { session: identite.session }; }
+  function lireSession() {
+    try { const s = JSON.parse(localStorage.getItem(CLE_SESSION) || 'null'); return s && s.email && s.session ? s : null; } catch (e) { return null; }
+  }
+  function garderSession(email, session) {
+    if (session) try { localStorage.setItem(CLE_SESSION, JSON.stringify({ email: email, session: session })); } catch (e) { /* sans mémoire */ }
+  }
+  function oublierSession() { identite = null; try { localStorage.removeItem(CLE_SESSION); } catch (e) { /* sans mémoire */ } }
+  function afficherConnecte() {
+    const etat = document.getElementById('etatConnexion');
+    etat.className = ''; etat.textContent = 'Connecté : ' + identite.email;
+    document.getElementById('boutonGoogle').classList.add('masque');
+    document.getElementById('btnCompte').classList.remove('masque');
+  }
+  function demanderGoogle(texte) {
+    const etat = document.getElementById('etatConnexion');
+    etat.className = texte ? 'erreur' : ''; etat.textContent = texte || 'Connectez-vous avec votre compte Google pour pouvoir envoyer.';
+    document.getElementById('boutonGoogle').classList.remove('masque');
+    document.getElementById('btnCompte').classList.add('masque');
+    preparerGoogle();
+  }
+  function changerCompte() {
+    oublierSession();
+    if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
+    document.getElementById('formulaire').reset(); rappelerProfil(); majParties();
+    blocsBoutons.forEach(b => { b.reinit(); b.majBoutons(); });
+    demanderGoogle();
+  }
+  function demarrerConnexion() {
+    const s = lireSession();
+    if (!s) { demanderGoogle(); return; }
+    identite = { email: s.email, session: s.session };
+    afficherConnecte();
+    preremplir();
+    chargerProfil();
+  }
+  // ---- Nom et spécialité préremplis (v0.2.23) ----
+  const CLE_SOUVENIR = 'wt_souvenir_' + (idFormulaire || '');
+  const motsTries = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');
+  function poserValeur(c, texte) {
+    if (!c || c.value.trim() || !texte) return;
+    if (c.tagName !== 'SELECT') { c.value = texte; return; }
+    // Dans une liste : même nom, sans tenir compte des accents, des majuscules ni de l'ordre.
+    const o = Array.from(c.options).find(x => x.value && (x.value === texte || motsTries(x.value) === motsTries(texte)));
+    if (o) c.value = o.value;
+  }
+  function souvenir() {
+    try { const s = JSON.parse(localStorage.getItem(CLE_SOUVENIR) || 'null'); return s && identite && s.email === identite.email ? s : {}; } catch (e) { return {}; }
+  }
+  function preremplir() {
+    if (!identite) return;
+    const s = souvenir();
+    poserValeur(champNom(), s.nom); poserValeur(champNom(), identite.nom);
+    const sp = champActif('[data-specialite]');
+    poserValeur(sp, s.specialite); poserValeur(sp, identite.specialite);
+  }
+  function retenirSaisie() {
+    const n = champNom(), sp = champActif('[data-specialite]');
+    if (!identite || !n || !n.value.trim()) return;
+    try { localStorage.setItem(CLE_SOUVENIR, JSON.stringify({ email: identite.email, nom: n.value, specialite: sp ? sp.value : '' })); } catch (e) { /* sans mémoire */ }
+  }
   function mesEnvois() { return identite ? file.filter(x => x.email === identite.email) : []; }
   function afficherAttente() {
     const m = document.getElementById('etatEnvoi');
@@ -144,16 +210,15 @@
       const arret = new AbortController();
       const delai = setTimeout(() => arret.abort(), 45000);
       try {
-        const r = await fetch(URL_CONFIGURATION, { method: 'POST', signal: arret.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, x.charge, { idToken: identite.idToken })) });
+        const r = await fetch(URL_CONFIGURATION, { method: 'POST', signal: arret.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, x.charge, preuve())) });
         rep = await r.json();
       } catch (e) { rep = null; }
       clearTimeout(delai);
       if (rep && rep.ok) { essais = 0; terminer(x); continue; }
       if (rep && rep.reconnexion) {
         // Connexion expirée : l'envoi reste en file et repart après la reconnexion.
-        identite = null;
-        const etat = document.getElementById('etatConnexion');
-        etat.className = 'erreur'; etat.textContent = 'Connexion expirée : reconnectez-vous, votre envoi est gardé.';
+        oublierSession();
+        demanderGoogle('Connexion expirée : reconnectez-vous, votre envoi est gardé.');
         break;
       }
       if (rep && !rep.reessayer) { essais = 0; terminer(x, rep.erreur || 'réponse refusée'); continue; }
@@ -227,32 +292,48 @@
     m.className = 'erreur'; m.textContent = texte;
   }
 
-  function signalerAction(idEnvoi, question, choix, ferme, justification, direct) {
+  function signalerAction(idEnvoi, question, choix, ferme, justification, direct, immediat) {
     const c = champNom();
     // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
     const reponses = {};
     new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
-    const charge = { type: 'action', direct: !!direct, idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
+    const charge = { type: 'action', direct: !!direct, complet: !!immediat && !direct, idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
     const suivi = mettreEnFile(charge);
-    suivi.then(() => { if (direct) { prevenirClasseur(); verrouiller(choix + ' : c\'est enregistré.'); } })
-      .catch(e => { signalerErreur('Action refusée : ' + e.message); if (direct) { envoiDirectEnCours = false; chargerEtatSeance(); } });
+    suivi.then(() => { if (immediat) { prevenirClasseur(); verrouiller(choix + ' : c\'est enregistré.'); } })
+      .catch(e => { signalerErreur('Action refusée : ' + e.message); if (immediat) { envoiDirectEnCours = false; chargerEtatSeance(); } });
+  }
+
+  // Au moment de la sortie, la classe, la spécialité et l'heure de l'entrée du jour sont reprises.
+  function reprendreReponses(a) {
+    if (new Date(a.heure).toDateString() !== new Date().toDateString()) return;
+    Object.keys(a.reponses || {}).forEach(n => {
+      if (!/^q\d+$/.test(n)) return;
+      const c = champActif('select[name=' + n + '], input[type=text][name=' + n + ']');
+      if (c && !c.value && typeof a.reponses[n] === 'string') c.value = a.reponses[n];
+    });
+  }
+  /** Premier champ obligatoire encore vide dans la partie affichée. */
+  function champManquant() {
+    return Array.from(document.querySelectorAll('#questions fieldset:not([disabled]) [name]')).find(c => !c.checkValidity()) || null;
   }
 
   let envoiDirectEnCours = false;
   async function chargerEtatSeance() {
+    preremplir();
     const c = champNom();
     const nom = c ? c.value.trim() : '';
     blocsBoutons.forEach(b => b.reinit());
     if ((nom || !c) && identite) {
       try {
         // Le nom part dans le corps de la requête, jamais dans l'adresse.
-        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', phase: enFormation() ? 'formation' : '', idToken: identite.idToken, formulaire: idFormulaire, lieu: idLieu, enseignant: nom }) });
+        const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', phase: enFormation() ? 'formation' : '', formulaire: idFormulaire, lieu: idLieu, enseignant: nom, ...preuve() }) });
         const rep = await r.json();
         (rep.actions || []).forEach(a => {
           const bloc = blocsBoutons.find(b => b.question === a.question);
           if (!bloc) return;
           const k = bloc.libelles.indexOf(a.choix);
           if (k >= 0) bloc.appliquer(k, a.heure);
+          reprendreReponses(a);
         });
       } catch (e) { /* hors ligne : les boutons repartent de zéro */ }
     }
@@ -267,25 +348,45 @@
       const infos = JSON.parse(decodeURIComponent(escape(atob(morceau))));
       identite = { idToken: resp.credential, email: infos.email };
     } catch (e) { etat.className = 'erreur'; etat.textContent = 'Connexion Google illisible, réessayez.'; return; }
-    etat.className = ''; etat.textContent = 'Connecté : ' + identite.email;
-    fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'profil', formulaire: idFormulaire, idToken: identite.idToken }) })
-      .then(r => r.json()).then(rep => {
-        if (!rep.ok) { identite = null; etat.className = 'erreur'; etat.textContent = rep.erreur || 'Connexion refusée.'; return; }
-        if (identite) identite.grade = /^[AB]$/.test(rep.grade || '') ? rep.grade : '';
-        const nomChamp = champNom();
-        if (nomChamp && !nomChamp.value.trim() && rep.nom) nomChamp.value = rep.nom;
-        // Les envois restés en attente partent d'abord, puis on lit l'état des boutons.
-        viderFile().then(() => { if (!journal.length) chargerEtatSeance(); });
-      }).catch(() => { identite = null; etat.className = 'erreur'; etat.textContent = 'Connexion impossible, réessayez.'; });
+    afficherConnecte();
+    chargerProfil();
   }
 
-  function afficherBoutonGoogle() {
-    if (boutonGoogleAffiche) return;
-    if (!window.google || !google.accounts) { setTimeout(afficherBoutonGoogle, 300); return; }
-    // auto_select : si le téléphone est déjà connecté à ce compte Google, la connexion se fait toute seule (validation seulement).
-    google.accounts.id.initialize({ client_id: CLIENT_ID_GOOGLE, callback: connexionRecue, auto_select: true });
-    google.accounts.id.renderButton(document.getElementById('boutonGoogle'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'fr', width: 300 });
+  function chargerProfil() {
+    const moi = identite;
+    return fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'profil', formulaire: idFormulaire }, preuve())) })
+      .then(r => r.json()).then(rep => {
+        if (identite !== moi) return;   // compte changé ou page verrouillée entre-temps
+        if (!rep.ok) { oublierSession(); demanderGoogle(rep.erreur || 'Connexion refusée.'); return; }
+        garderSession(moi.email, rep.session);
+        moi.grade = /^[AB]$/.test(rep.grade || '') ? rep.grade : '';
+        moi.nom = rep.nom || ''; moi.specialite = rep.specialite || '';
+        preremplir();
+        // Les envois restés en attente partent d'abord, puis on lit l'état des boutons.
+        viderFile().then(() => { if (identite === moi && !journal.length) chargerEtatSeance(); });
+      }).catch(() => {
+        if (identite !== moi) return;
+        // Téléphone déjà reconnu : une coupure de réseau ne le déconnecte pas.
+        if (moi.session) { viderFile(); return; }
+        identite = null; demanderGoogle('Connexion impossible, réessayez.');
+      });
+  }
+
+  let googlePret = false;
+  function preparerGoogle() {
+    if (!window.google || !google.accounts) { setTimeout(() => { if (!identite) preparerGoogle(); }, 300); return; }
+    if (!googlePret) {
+      // auto_select : si ce compte a déjà accepté, Google connecte sans clic.
+      google.accounts.id.initialize({ client_id: CLIENT_ID_GOOGLE, callback: connexionRecue, auto_select: true });
+      googlePret = true;
+    }
+    afficherBoutonGoogle();
     google.accounts.id.prompt();
+  }
+  // Le bouton est dessiné seulement quand le formulaire est visible.
+  function afficherBoutonGoogle() {
+    if (boutonGoogleAffiche || !googlePret || document.getElementById('ecranFormulaire').classList.contains('masque')) return;
+    google.accounts.id.renderButton(document.getElementById('boutonGoogle'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'fr', width: 300 });
     boutonGoogleAffiche = true;
   }
 
@@ -307,6 +408,7 @@
     document.getElementById('ecranPosition').classList.remove('masque');
     document.getElementById('titreLieu').textContent = texte || 'Merci, à bientôt';
     document.getElementById('btnPosition').classList.add('masque');
+    document.getElementById('aidePosition').classList.add('masque');
     const etat = document.getElementById('etatPosition');
     etat.className = ''; etat.textContent = 'Pour une nouvelle action, scannez à nouveau le QR code du lieu.';
   }
@@ -345,7 +447,7 @@
     suites[index] = option;
     const q = groupes.flatMap(g => g.questions).find(x => x.index === index);
     if (!q || !q.options.some(o => o && o.aller)) return;
-    try { localStorage.setItem(CLE_PROFIL, JSON.stringify({ q: index, o: option })); } catch (e) { /* sans mémoire */ }
+    if (document.querySelector('#questions [data-aiguille="' + Number(index) + '"]')) try { localStorage.setItem(CLE_PROFIL, JSON.stringify({ q: index, o: option })); } catch (e) { /* sans mémoire */ }
     majParties();
   }
   // La personne retrouve son choix de la dernière fois (Enseignant ou Administration).
@@ -377,7 +479,7 @@
     }
     groupes.forEach(g => { const v = visibles.has(g); g.element.disabled = !v; g.element.classList.toggle('masque', !v); });
     const b = blocActif();
-    document.getElementById('blocEnvoyer').classList.toggle('masque', attente || (!!b && b.direct));
+    document.getElementById('blocEnvoyer').classList.toggle('masque', attente || (!!b && b.immediat));
     blocsBoutons.forEach(x => x.majBoutons());
   }
   function effacerFormulaire() {
@@ -394,6 +496,7 @@
     document.getElementById('bandeauFormation').classList.toggle('masque', !enFormation());
     const lieu = (config.lieux || []).find(l => l.id === idLieu);
     document.getElementById('titreLieu').textContent = lieu ? 'Placez-vous devant le totem : ' + (lieu.nom || '') : 'Placez-vous devant le totem';
+    document.getElementById('lieuFormulaire').textContent = lieu ? '📍 ' + String(lieu.nom || '').replace(/ _ /g, ' ') : '';
     document.getElementById('titreFormulaire').textContent = config.titre || '';
     document.getElementById('descriptionFormulaire').textContent = config.description || '';
     document.getElementById('piedEntite').textContent = config.entite || '';
@@ -467,6 +570,8 @@
         const roles = opts.map((o, k) => (o && o.role) || (k === 0 ? 'ouvre' : (k === n - 1 ? 'ferme' : (/^\s*pause/i.test(libelles[k]) ? 'pause' : (/^\s*repr/i.test(libelles[k]) ? 'reprise' : 'unefois')))));
         const seance = { ouverte: false, faits: {}, actif: {}, entreeLe: null };
         const boutonsQ = [];
+        // Le clic envoie tout de suite, sauf si un bouton ouvre une autre partie à remplir.
+        const immediat = !!q.envoiDirect || !opts.some(o => o && o.aller && o.aller !== 'FIN');
         const reinitAlterne = () => roles.forEach((r, k) => { if (r === 'alterne') seance.actif[k] = (roles[k - 1] !== 'alterne'); });
         const actifBouton = k => {
           const r = roles[k];
@@ -505,7 +610,7 @@
           }
         };
         const reinit = () => { seance.ouverte = false; seance.entreeLe = null; seance.faits = {}; seance.actif = {}; reinitAlterne(); };
-        blocsBoutons.push({ element: rangee, seance: seance, direct: !!q.envoiDirect, question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => { majBoutons(); majJustification(); } });
+        blocsBoutons.push({ element: rangee, seance: seance, direct: !!q.envoiDirect, immediat: immediat, question: q.libelle || '', libelles: libelles, appliquer: appliquer, reinit: reinit, majBoutons: () => { majBoutons(); majJustification(); } });
         reinitAlterne();
         opts.forEach((o, k) => {
           const libelleOpt = libelles[k];
@@ -517,6 +622,12 @@
             if (!nomSaisi()) return;
             const r = roles[k];
             if (r === 'ouvre' && champActif('[data-heure]') && heuresPrevues() === 0) { signalerErreur('Choisissez d\'abord : Heure prévue.'); return; }
+            const vide = immediat && r === 'ouvre' ? champManquant() : null;
+            if (vide) {
+              const t = vide.closest('fieldset > div');
+              signalerErreur('Remplissez d\'abord : ' + (t ? t.querySelector('label').textContent.replace(/\s*\*$/, '') : 'les champs obligatoires') + '.');
+              vide.focus(); return;
+            }
             let justification = '';
             if (r === 'ferme' && sortieAnticipee()) {
               justification = document.getElementById('justification').value.trim();
@@ -524,9 +635,10 @@
               if (!justification && !enFormation()) { signalerErreur('Écrivez la justification avant de sortir.'); majJustification(); return; }
             }
             const idEnvoi = numeroUnique();
+            retenirSaisie();
             appliquer(k);
             choisirSuite(i, k);
-            if (q.envoiDirect) {
+            if (immediat) {
               envoiDirectEnCours = true;
               const m = document.getElementById('messageEnvoi');
               m.className = 'message'; m.textContent = 'Envoi en cours…';
@@ -535,7 +647,7 @@
             majBoutons();
             majJustification();
             if (r === 'ferme') document.getElementById('justification').value = '';
-            signalerAction(idEnvoi, q.libelle || '', libelleOpt, r === 'ferme', justification, q.envoiDirect);
+            signalerAction(idEnvoi, q.libelle || '', libelleOpt, r === 'ferme', justification, q.envoiDirect, immediat);
           };
           boutonsQ.push(b);
           rangee.appendChild(b);
@@ -567,15 +679,28 @@
         });
       }
       if (champ && (q.source === 'enseignants' || /nom|enseignant/i.test(q.libelle || ''))) champ.dataset.nom = '1';
+      if (champ && /sp[ée]cialit/i.test(q.libelle || '')) champ.dataset.specialite = '1';
       const valeursHeure = champ && champ.tagName === 'SELECT' && Array.from(champ.options).some(o => /^\s*\d+\s*H\s*$/i.test(o.value));
       if (champ && (/heure/i.test(q.libelle || '') || valeursHeure)) champ.dataset.heure = '1';
       conteneur.appendChild(bloc);
     });
+    // Les boutons qui envoient viennent après les champs, et la justification juste au-dessus d'eux.
+    blocsBoutons.filter(b => b.immediat && !b.direct).forEach(b => {
+      const bloc = b.element.parentElement;
+      bloc.parentElement.appendChild(bloc);
+      bloc.parentElement.insertBefore(document.getElementById('blocJustification'), bloc);
+    });
     rappelerProfil();
     majParties();
+    demarrerConnexion();
+    // Position déjà autorisée sur ce téléphone : elle part sans clic et le formulaire s'ouvre tout seul.
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') capturerPosition(); }).catch(() => {});
+    }
   }
 
   function capturerPosition() {
+    if (document.getElementById('btnPosition').disabled) return;
     const bouton = document.getElementById('btnPosition');
     const etat = document.getElementById('etatPosition');
     if (!navigator.geolocation) { etat.textContent = 'Géolocalisation indisponible sur cet appareil.'; etat.className = 'erreur'; return; }
@@ -593,12 +718,14 @@
       position = { lat: meilleure.coords.latitude, lng: meilleure.coords.longitude, precision: Math.round(meilleure.coords.accuracy) };
       document.getElementById('ecranPosition').classList.add('masque');
       document.getElementById('ecranFormulaire').classList.remove('masque');
-      afficherBoutonGoogle();
+      if (!identite) afficherBoutonGoogle();
     }, 6000);
   }
 
   async function envoyer(e) {
     e.preventDefault();
+    // Boutons à envoi direct : la touche « Entrée » du clavier n'envoie rien.
+    if ((blocActif() || {}).immediat) return false;
     const bouton = e.target.querySelector('button[type=submit]');
     const message = document.getElementById('messageEnvoi');
     // La position capturée part avec le formulaire, pas avant.
