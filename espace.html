@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <!--
   Formulaires WT - Espace enseignant
-  Fichier : espace.html    Version : v0.1.0-test
+  Fichier : espace.html    Version : v0.1.1-test
   L'enseignant se connecte avec Google et voit ses séances et ses heures. Lecture seule.
-  Serveur nécessaire : v0.3.16 ou plus.
+  Serveur nécessaire : v0.3.17 ou plus.
 -->
 <html lang="fr">
 <head>
@@ -25,7 +25,6 @@
   button { font: inherit; padding: 10px 14px; min-height: 44px; border-radius: 8px; border: 1px solid #1e5631; background: #1e5631; color: #fff; cursor: pointer; }
   button.clair { background: #fff; color: #1e5631; }
   button:disabled { opacity: .45; cursor: default; }
-  select, input { width: 100%; font-size: 16px; padding: 11px; border: 1px solid #aebbb3; border-radius: 8px; margin: 8px 0 12px; background: #fff; color: inherit; }
   .semaine { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .semaine h2 { text-align: center; flex: 1; }
   .total { font-size: 46px; font-weight: 700; color: #1e5631; line-height: 1.1; margin: 14px 0 2px; font-variant-numeric: tabular-nums; }
@@ -58,20 +57,10 @@
     <div id="boutonGoogle"></div>
   </section>
 
-  <section id="choix" class="carte masque">
-    <h1>Qui êtes-vous ?</h1>
-    <p>Votre adresse n'est pas encore reliée à un nom. Indiquez le vôtre : la direction confirmera, puis vos heures s'afficheront ici.</p>
-    <label for="nom">Votre nom</label>
-    <div id="champNom"></div>
-    <button id="btnNom" type="button">Envoyer ma demande</button>
-    <p id="erreurNom" class="erreur" role="alert"></p>
-  </section>
-
   <section id="attente" class="carte masque">
     <h1 id="titreAttente"></h1>
     <p id="texteAttente"></p>
     <button id="btnVerifier" type="button">Vérifier maintenant</button>
-    <button id="btnNomAutre" type="button" class="clair">Corriger mon nom</button>
   </section>
 
   <div id="heures" class="masque">
@@ -98,7 +87,7 @@
 
   <div class="pied">
     <div id="compte" class="masque"><span id="email"></span> · <a href="#" id="changer">Changer de compte</a></div>
-    <div><a href="privacy.html">Confidentialité</a> · Will-Technologie · v0.1.0-test</div>
+    <div><a href="privacy.html">Confidentialité</a> · Will-Technologie · v0.1.1-test</div>
   </div>
 </main>
 
@@ -116,7 +105,7 @@
   const duree = m => Math.floor(m / 60) + ' h ' + ('0' + m % 60).slice(-2);
   const jourMois = j => Number(j.slice(8)) + (j.slice(8) === '01' ? 'er ' : ' ') + MOIS[Number(j.slice(5, 7)) - 1];
   function el(nom, classe, texte) { const e = document.createElement(nom); if (classe) e.className = classe; if (texte !== undefined) e.textContent = texte; return e; }
-  function montrer(id) { ['connexion', 'choix', 'attente', 'heures'].forEach(x => $(x).classList.toggle('masque', x !== id)); }
+  function montrer(id) { ['connexion', 'attente', 'heures'].forEach(x => $(x).classList.toggle('masque', x !== id)); }
 
   function lireSession() { try { const s = JSON.parse(localStorage.getItem(CLE_SESSION) || 'null'); return s && s.email && s.session ? s : null; } catch (e) { return null; } }
   function garderSession(email, session) { try { localStorage.setItem(CLE_SESSION, JSON.stringify({ email: email, session: session })); } catch (e) { /* sans mémoire */ } }
@@ -139,14 +128,13 @@
   }
   function connexionRecue(r) { moi = { idToken: r.credential }; recul = 0; $('texteConnexion').className = ''; $('texteConnexion').textContent = 'Connexion en cours…'; lire(); }
 
-  /** Demande ses heures au serveur. « nomChoisi » : seulement pour un e-mail encore inconnu. */
-  async function lire(nomChoisi) {
+  /** Demande ses heures au serveur, qui reconnaît l'enseignant d'après son e-mail. */
+  async function lire() {
     if (!moi) return;
     const n = ++demande, qui = moi;
     $('btnMaj').disabled = true; $('maj').className = 'doux'; $('maj').textContent = 'Lecture en cours…';
     try {
       const corps = { type: 'espace', formulaire: formulaire, recul: recul };
-      if (nomChoisi) corps.nomChoisi = nomChoisi;
       const r = await (await fetch(SERVEUR, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(Object.assign(corps, qui.session ? { session: qui.session } : { idToken: qui.idToken })) })).json();
       if (n !== demande || qui !== moi) return;   // une demande plus récente est partie
@@ -158,10 +146,9 @@
     } catch (e) {
       if (n !== demande) return;
       const t = 'Lecture impossible : ' + e.message + '.';
-      if (nomChoisi) $('erreurNom').textContent = t;
-      else if (dernier) { recul = dernier.recul; $('maj').className = 'erreur'; $('maj').textContent = t + ' Les heures affichées datent de ' + dernier.maj + '.'; }
-      else { montrer('attente'); $('titreAttente').textContent = 'Connexion difficile'; $('texteAttente').textContent = t + ' Vérifiez le réseau, puis réessayez.'; $('btnNomAutre').classList.add('masque'); }
-    } finally { if (n === demande) { $('btnMaj').disabled = false; $('btnNom').disabled = false; } }
+      if (dernier) { recul = dernier.recul; $('maj').className = 'erreur'; $('maj').textContent = t + ' Les heures affichées datent de ' + dernier.maj + '.'; }
+      else { montrer('attente'); $('titreAttente').textContent = 'Connexion difficile'; $('texteAttente').textContent = t + ' Vérifiez le réseau, puis réessayez.'; }
+    } finally { if (n === demande) { $('btnMaj').disabled = false; } }
   }
 
   function afficher(r) {
@@ -169,24 +156,13 @@
     $('formation').classList.toggle('masque', !r.formation);
     if (r.acces === 'ouvert') { dernier = r; dessiner(r); montrer('heures'); return; }
     dernier = null;
-    if (r.acces === 'inconnu') { demanderNom(r.noms); return; }
-    $('titreAttente').textContent = r.acces === 'refuse' ? 'Accès non accordé' : '⏳ Demande envoyée';
-    $('texteAttente').textContent = r.acces === 'refuse' ? 'La direction n\'a pas relié cette adresse à un enseignant. Contactez-la, ou changez de compte.'
-      : 'Nom demandé : ' + r.nomDemande + '. Vos heures s\'afficheront ici dès que la direction aura confirmé.';
-    $('btnNomAutre').classList.toggle('masque', r.acces === 'refuse');
+    const m = {
+      inconnu: ['Aucun pointage trouvé', 'Aucun pointage n\'a encore été fait avec l\'adresse ' + r.email + '. Pointez une première fois avec ce compte : vos heures s\'afficheront ici toutes seules. Si vous pointez avec une autre adresse, changez de compte.'],
+      refuse: ['Accès non accordé', 'La direction a fermé l\'accès pour cette adresse. Contactez-la, ou changez de compte.'],
+      attente: ['⏳ Nom relié à une autre adresse', '« ' + r.nomDemande + ' » est déjà relié à une autre adresse. Reconnectez-vous avec celle-ci, ou demandez à la direction de confirmer la nouvelle.']
+    }[r.acces];
+    $('titreAttente').textContent = m[0]; $('texteAttente').textContent = m[1];
     montrer('attente');
-  }
-
-  let nomsConnus = [];
-  function demanderNom(noms) {
-    if (noms) nomsConnus = noms;
-    const z = $('champNom'); z.textContent = '';
-    const c = el(nomsConnus.length ? 'select' : 'input'); c.id = 'nom';
-    if (nomsConnus.length) {
-      c.append(new Option('Choisir votre nom', ''));
-      nomsConnus.slice().sort((a, b) => a.localeCompare(b, 'fr')).forEach(n => c.append(new Option(n, n)));
-    } else { c.placeholder = 'Nom et prénoms, comme au pointage'; c.maxLength = 80; c.autocomplete = 'name'; }
-    z.append(c); $('erreurNom').textContent = ''; montrer('choix');
   }
 
   function dessiner(r) {
@@ -228,12 +204,6 @@
   $('apres').onclick = () => changerSemaine(-1);
   $('btnMaj').onclick = () => lire();
   $('btnVerifier').onclick = () => lire();
-  $('btnNomAutre').onclick = () => demanderNom();
-  $('btnNom').onclick = () => {
-    const v = $('nom').value.trim();
-    if (v.length < 3) { $('erreurNom').textContent = 'Indiquez votre nom.'; return; }
-    $('erreurNom').textContent = ''; $('btnNom').disabled = true; lire(v);
-  };
   $('changer').onclick = e => { e.preventDefault(); if (window.google && google.accounts) google.accounts.id.disableAutoSelect(); oublier(); recul = 0; demanderGoogle(); };
 
   // Toujours à jour quand la page est regardée ; au repos sinon, pour ne pas charger le serveur.
