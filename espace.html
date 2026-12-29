@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<!--
+  Formulaires WT - Espace enseignant
+  Fichier : espace.html    Version : v0.1.0-test
+  L'enseignant se connecte avec Google et voit ses séances et ses heures. Lecture seule.
+  Serveur nécessaire : v0.3.16 ou plus.
+-->
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Mes heures – Espace enseignant</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f1f5f2; font-family: Roboto, Arial, sans-serif; color: #1f2a24; line-height: 1.4; }
+  main { max-width: 640px; margin: 0 auto; padding: 12px; }
+  .carte { background: #fff; border: 1px solid #dbe4de; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  .masque { display: none !important; }
+  h1 { font-size: 22px; margin: 0; color: #1e5631; overflow-wrap: anywhere; }
+  h2 { font-size: 16px; margin: 0; }
+  p { margin: 6px 0; }
+  .doux { color: #56645b; font-size: 14px; }
+  .erreur { color: #a32d2d; }
+  button { font: inherit; padding: 10px 14px; min-height: 44px; border-radius: 8px; border: 1px solid #1e5631; background: #1e5631; color: #fff; cursor: pointer; }
+  button.clair { background: #fff; color: #1e5631; }
+  button:disabled { opacity: .45; cursor: default; }
+  select, input { width: 100%; font-size: 16px; padding: 11px; border: 1px solid #aebbb3; border-radius: 8px; margin: 8px 0 12px; background: #fff; color: inherit; }
+  .semaine { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .semaine h2 { text-align: center; flex: 1; }
+  .total { font-size: 46px; font-weight: 700; color: #1e5631; line-height: 1.1; margin: 14px 0 2px; font-variant-numeric: tabular-nums; }
+  .barre { height: 10px; border-radius: 5px; background: #e3ebe6; overflow: hidden; margin: 10px 0 4px; }
+  .barre i { display: block; height: 100%; background: #1e5631; }
+  .direct { background: #fff6e0; border-color: #ecd08a; }
+  .jour { display: flex; justify-content: space-between; font-weight: 700; padding: 12px 0 4px; border-top: 1px solid #dbe4de; }
+  .jour:first-child { border-top: 0; padding-top: 0; }
+  .seance { display: flex; gap: 12px; justify-content: space-between; padding: 6px 0; }
+  .seance b { font-weight: 600; }
+  .seance > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .duree { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .etat { font-size: 13px; color: #56645b; }
+  .etat.auto, .etat.incomplet { color: #8a4b00; }
+  .etat.encours { color: #1e5631; font-weight: 700; }
+  .ligne { display: flex; justify-content: space-between; gap: 12px; }
+  #formation { background: #b84a00; color: #fff; border: 0; text-align: center; }
+  .pied { text-align: center; font-size: 13px; color: #56645b; padding: 6px 0 20px; }
+  .pied a { color: #1e5631; }
+</style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<main>
+  <div id="formation" class="carte masque">🎓 <b>Phase de formation</b><br>Ces heures sont des essais, elles ne comptent pas.</div>
+
+  <section id="connexion" class="carte">
+    <h1>📊 Mes heures</h1>
+    <p id="texteConnexion">Connectez-vous avec le compte Google qui vous sert à pointer.</p>
+    <div id="boutonGoogle"></div>
+  </section>
+
+  <section id="choix" class="carte masque">
+    <h1>Qui êtes-vous ?</h1>
+    <p>Votre adresse n'est pas encore reliée à un nom. Indiquez le vôtre : la direction confirmera, puis vos heures s'afficheront ici.</p>
+    <label for="nom">Votre nom</label>
+    <div id="champNom"></div>
+    <button id="btnNom" type="button">Envoyer ma demande</button>
+    <p id="erreurNom" class="erreur" role="alert"></p>
+  </section>
+
+  <section id="attente" class="carte masque">
+    <h1 id="titreAttente"></h1>
+    <p id="texteAttente"></p>
+    <button id="btnVerifier" type="button">Vérifier maintenant</button>
+    <button id="btnNomAutre" type="button" class="clair">Corriger mon nom</button>
+  </section>
+
+  <div id="heures" class="masque">
+    <section class="carte">
+      <h1 id="monNom"></h1>
+      <p id="ecole" class="doux"></p>
+    </section>
+    <section id="direct" class="carte direct masque" aria-live="polite"></section>
+    <section class="carte">
+      <div class="semaine">
+        <button id="avant" type="button" class="clair" aria-label="Semaine précédente">◀</button>
+        <h2 id="periode"></h2>
+        <button id="apres" type="button" class="clair" aria-label="Semaine suivante">▶</button>
+      </div>
+      <p class="total" id="total"></p>
+      <p id="resume" class="doux"></p>
+      <div id="quota" class="masque"><div class="barre"><i></i></div><p class="doux"></p></div>
+    </section>
+    <section class="carte" id="detail"></section>
+    <section class="carte ligne"><span id="nomMois"></span><b id="totalMois"></b></section>
+    <button id="btnMaj" type="button" style="width:100%">🔄 Actualiser</button>
+    <p id="maj" class="doux" style="text-align:center" aria-live="polite"></p>
+  </div>
+
+  <div class="pied">
+    <div id="compte" class="masque"><span id="email"></span> · <a href="#" id="changer">Changer de compte</a></div>
+    <div><a href="privacy.html">Confidentialité</a> · Will-Technologie · v0.1.0-test</div>
+  </div>
+</main>
+
+<script>
+  const SERVEUR = 'https://script.google.com/macros/s/AKfycby45nL5NEOtPMaMQC2nMaxl4AwvDjmgKI_-cNWnwiXrULZmQyGexFW7tI4CvCnqKmJutQ/exec';
+  const CLIENT_ID = '956612452198-0hfrr3couooasvnjq0kjnu85dfe3tbig.apps.googleusercontent.com';
+  const CLE_SESSION = 'wt_session';          // la même que la page de pointage : une seule connexion pour les deux
+  const RYTHME_MS = 60000, REPOS_MS = 600000; // actualisation chaque minute, arrêtée après 10 minutes sans toucher
+  const formulaire = new URLSearchParams(location.search).get('f');
+  const $ = id => document.getElementById(id);
+  const JOURS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+  const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  let moi = null, recul = 0, demande = 0, dernier = null, dernierGeste = Date.now(), googlePret = false;
+
+  const duree = m => Math.floor(m / 60) + ' h ' + ('0' + m % 60).slice(-2);
+  const jourMois = j => Number(j.slice(8)) + (j.slice(8) === '01' ? 'er ' : ' ') + MOIS[Number(j.slice(5, 7)) - 1];
+  function el(nom, classe, texte) { const e = document.createElement(nom); if (classe) e.className = classe; if (texte !== undefined) e.textContent = texte; return e; }
+  function montrer(id) { ['connexion', 'choix', 'attente', 'heures'].forEach(x => $(x).classList.toggle('masque', x !== id)); }
+
+  function lireSession() { try { const s = JSON.parse(localStorage.getItem(CLE_SESSION) || 'null'); return s && s.email && s.session ? s : null; } catch (e) { return null; } }
+  function garderSession(email, session) { try { localStorage.setItem(CLE_SESSION, JSON.stringify({ email: email, session: session })); } catch (e) { /* sans mémoire */ } }
+  function oublier() { moi = null; dernier = null; demande++; try { localStorage.removeItem(CLE_SESSION); } catch (e) { /* sans mémoire */ } }
+
+  function demanderGoogle(texte) {
+    montrer('connexion'); $('compte').classList.add('masque'); $('formation').classList.add('masque');
+    $('texteConnexion').className = texte ? 'erreur' : '';
+    $('texteConnexion').textContent = texte || 'Connectez-vous avec le compte Google qui vous sert à pointer.';
+    preparerGoogle();
+  }
+  function preparerGoogle() {
+    if (!window.google || !google.accounts) { setTimeout(() => { if (!moi) preparerGoogle(); }, 300); return; }
+    if (!googlePret) {
+      google.accounts.id.initialize({ client_id: CLIENT_ID, callback: connexionRecue, auto_select: true });
+      google.accounts.id.renderButton($('boutonGoogle'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'fr', width: 280 });
+      googlePret = true;
+    }
+    google.accounts.id.prompt();
+  }
+  function connexionRecue(r) { moi = { idToken: r.credential }; recul = 0; $('texteConnexion').className = ''; $('texteConnexion').textContent = 'Connexion en cours…'; lire(); }
+
+  /** Demande ses heures au serveur. « nomChoisi » : seulement pour un e-mail encore inconnu. */
+  async function lire(nomChoisi) {
+    if (!moi) return;
+    const n = ++demande, qui = moi;
+    $('btnMaj').disabled = true; $('maj').className = 'doux'; $('maj').textContent = 'Lecture en cours…';
+    try {
+      const corps = { type: 'espace', formulaire: formulaire, recul: recul };
+      if (nomChoisi) corps.nomChoisi = nomChoisi;
+      const r = await (await fetch(SERVEUR, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(Object.assign(corps, qui.session ? { session: qui.session } : { idToken: qui.idToken })) })).json();
+      if (n !== demande || qui !== moi) return;   // une demande plus récente est partie
+      if (r.reconnexion) { oublier(); demanderGoogle(r.erreur); return; }
+      if (!r.ok) throw new Error(r.erreur || 'réponse inattendue');
+      if (!r.acces) throw new Error('le serveur doit être mis à jour');
+      moi = { email: r.email, session: r.session }; garderSession(r.email, r.session);
+      afficher(r);
+    } catch (e) {
+      if (n !== demande) return;
+      const t = 'Lecture impossible : ' + e.message + '.';
+      if (nomChoisi) $('erreurNom').textContent = t;
+      else if (dernier) { recul = dernier.recul; $('maj').className = 'erreur'; $('maj').textContent = t + ' Les heures affichées datent de ' + dernier.maj + '.'; }
+      else { montrer('attente'); $('titreAttente').textContent = 'Connexion difficile'; $('texteAttente').textContent = t + ' Vérifiez le réseau, puis réessayez.'; $('btnNomAutre').classList.add('masque'); }
+    } finally { if (n === demande) { $('btnMaj').disabled = false; $('btnNom').disabled = false; } }
+  }
+
+  function afficher(r) {
+    $('email').textContent = r.email; $('compte').classList.remove('masque');
+    $('formation').classList.toggle('masque', !r.formation);
+    if (r.acces === 'ouvert') { dernier = r; dessiner(r); montrer('heures'); return; }
+    dernier = null;
+    if (r.acces === 'inconnu') { demanderNom(r.noms); return; }
+    $('titreAttente').textContent = r.acces === 'refuse' ? 'Accès non accordé' : '⏳ Demande envoyée';
+    $('texteAttente').textContent = r.acces === 'refuse' ? 'La direction n\'a pas relié cette adresse à un enseignant. Contactez-la, ou changez de compte.'
+      : 'Nom demandé : ' + r.nomDemande + '. Vos heures s\'afficheront ici dès que la direction aura confirmé.';
+    $('btnNomAutre').classList.toggle('masque', r.acces === 'refuse');
+    montrer('attente');
+  }
+
+  let nomsConnus = [];
+  function demanderNom(noms) {
+    if (noms) nomsConnus = noms;
+    const z = $('champNom'); z.textContent = '';
+    const c = el(nomsConnus.length ? 'select' : 'input'); c.id = 'nom';
+    if (nomsConnus.length) {
+      c.append(new Option('Choisir votre nom', ''));
+      nomsConnus.slice().sort((a, b) => a.localeCompare(b, 'fr')).forEach(n => c.append(new Option(n, n)));
+    } else { c.placeholder = 'Nom et prénoms, comme au pointage'; c.maxLength = 80; c.autocomplete = 'name'; }
+    z.append(c); $('erreurNom').textContent = ''; montrer('choix');
+  }
+
+  function dessiner(r) {
+    $('monNom').textContent = r.nom; $('ecole').textContent = r.ecole;
+    $('periode').textContent = r.recul === 0 ? 'Cette semaine' : r.recul === 1 ? 'Semaine dernière' : 'Semaine du ' + jourMois(r.lundi);
+    $('apres').disabled = r.recul === 0; $('avant').disabled = r.recul >= 60;
+    $('total').textContent = duree(r.semaineMin);
+    const finies = r.seances.filter(s => s.etat !== 'encours');
+    $('resume').textContent = 'Du ' + jourMois(r.lundi) + ' au ' + jourMois(r.dimanche) + ' · ' + finies.length + (finies.length > 1 ? ' séances terminées' : ' séance terminée');
+    $('quota').classList.toggle('masque', !r.quotaMin);
+    if (r.quotaMin) {
+      const reste = r.quotaMin - r.semaineMin;
+      $('quota').querySelector('i').style.width = Math.min(100, Math.round(r.semaineMin / r.quotaMin * 100)) + '%';
+      $('quota').querySelector('p').textContent = 'Prévu : ' + duree(r.quotaMin) + ' par semaine · ' + (reste > 0 ? 'reste ' + duree(reste) : reste < 0 ? duree(-reste) + ' en plus' : 'atteint');
+    }
+    const d = $('detail'); d.textContent = '';
+    if (!r.seances.length) d.append(el('p', 'doux', 'Aucune séance pointée cette semaine-là.'));
+    [...new Set(r.seances.map(s => s.jour))].forEach(j => {
+      const l = r.seances.filter(s => s.jour === j), t = el('div', 'jour');
+      t.append(el('span', '', JOURS[(new Date(j + 'T00:00:00Z').getUTCDay() + 6) % 7] + ' ' + jourMois(j)), el('span', 'duree', duree(l.reduce((a, s) => a + s.minutes, 0))));
+      d.append(t);
+      l.forEach(s => {
+        const x = el('div', 'seance'), g = el('div');
+        g.append(el('b', '', s.entree + (s.sortie ? ' – ' + s.sortie : ' – …')), el('div', '', [s.classe, s.specialite, s.salle].filter(Boolean).join(' · ')),
+          el('div', 'etat ' + s.etat, s.texte + (s.prevu ? ' · prévu ' + s.prevu : '')));
+        x.append(g, el('div', 'duree', s.etat === 'encours' ? '⏱️' : duree(s.minutes))); d.append(x);
+      });
+    });
+    const enCours = r.recul === 0 ? r.seances.filter(s => s.etat === 'encours' && s.jour === r.aujourdhui).pop() : null;
+    $('direct').classList.toggle('masque', !enCours);
+    if (enCours) $('direct').textContent = '🟢 Séance ouverte depuis ' + enCours.entree + (enCours.salle ? ' en ' + enCours.salle : '') + '. Elle s\'ajoutera au total après votre sortie.';
+    $('nomMois').textContent = 'Total de ' + MOIS[Number(r.mois.slice(5)) - 1] + ' ' + r.mois.slice(0, 4);
+    $('totalMois').textContent = duree(r.moisMin);
+    $('maj').textContent = 'Mis à jour à ' + r.maj + '. Un nouveau pointage s\'affiche en une minute environ.';
+  }
+
+  function changerSemaine(n) { const v = Math.min(60, Math.max(0, recul + n)); if (v !== recul) { recul = v; lire(); } }
+  $('avant').onclick = () => changerSemaine(1);
+  $('apres').onclick = () => changerSemaine(-1);
+  $('btnMaj').onclick = () => lire();
+  $('btnVerifier').onclick = () => lire();
+  $('btnNomAutre').onclick = () => demanderNom();
+  $('btnNom').onclick = () => {
+    const v = $('nom').value.trim();
+    if (v.length < 3) { $('erreurNom').textContent = 'Indiquez votre nom.'; return; }
+    $('erreurNom').textContent = ''; $('btnNom').disabled = true; lire(v);
+  };
+  $('changer').onclick = e => { e.preventDefault(); if (window.google && google.accounts) google.accounts.id.disableAutoSelect(); oublier(); recul = 0; demanderGoogle(); };
+
+  // Toujours à jour quand la page est regardée ; au repos sinon, pour ne pas charger le serveur.
+  ['pointerdown', 'keydown', 'scroll'].forEach(t => addEventListener(t, () => { dernierGeste = Date.now(); }, { passive: true }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && moi) { dernierGeste = Date.now(); if (dernier) lire(); } });
+  setInterval(() => { if (!document.hidden && dernier && recul === 0 && Date.now() - dernierGeste < REPOS_MS) lire(); }, RYTHME_MS);
+
+  if (!formulaire) { $('texteConnexion').className = 'erreur'; $('texteConnexion').textContent = 'Lien incomplet : ouvrez cette page depuis le formulaire de pointage.'; }
+  else {
+    moi = lireSession();
+    if (moi) { $('texteConnexion').textContent = 'Lecture de vos heures…'; lire(); } else demanderGoogle();
+  }
+</script>
+</body>
+</html>
