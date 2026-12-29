@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.23-test -->
-<title>Formulaire WT – Répondant v0.2.23-test</title>
+<!-- Version : v0.2.24-test -->
+<title>Formulaire WT – Répondant v0.2.24-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -38,6 +38,7 @@
     <p id="aidePosition">Le formulaire s'affiche après l'envoi de votre position.</p>
     <p id="etatPosition"></p>
     <button id="btnPosition" onclick="capturerPosition()">Envoyer ma position</button>
+    <button id="btnContinuer" type="button" class="secondaire masque" onclick="continuerImprecis()">Continuer quand même</button>
   </div>
 
   <!-- ÉCRAN 2 : formulaire -->
@@ -54,6 +55,7 @@
       <button type="button" id="btnCompte" class="secondaire masque" onclick="changerCompte()">Ce n'est pas moi, changer de compte 🔄</button>
     </div>
     <form id="formulaire" class="carte" onsubmit="return envoyer(event)">
+      <p id="etatSeance" class="message"></p>
       <div id="questions"></div>
       <div id="blocJustification" class="masque">
         <label for="justification">Justification de la sortie avant la fin prévue *</label>
@@ -144,7 +146,10 @@
     oublierSession();
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     document.getElementById('formulaire').reset(); rappelerProfil(); majParties();
-    blocsBoutons.forEach(b => { b.reinit(); b.majBoutons(); });
+    try { localStorage.removeItem(CLE_SOUVENIR); } catch (e) { /* sans mémoire */ }
+    demandeSeance++;
+    blocsBoutons.forEach(b => b.reinit());
+    attendreSeance(false);
     demanderGoogle();
   }
   function demarrerConnexion() {
@@ -168,16 +173,23 @@
   function souvenir() {
     try { const s = JSON.parse(localStorage.getItem(CLE_SOUVENIR) || 'null'); return s && identite && s.email === identite.email ? s : {}; } catch (e) { return {}; }
   }
+  // Son propre nom : connu du serveur, sinon celui de son premier pointage sur ce téléphone.
+  function monNom() { return identite ? identite.nom || souvenir().nom || '' : ''; }
   function preremplir() {
     if (!identite) return;
     const s = souvenir();
-    poserValeur(champNom(), s.nom); poserValeur(champNom(), identite.nom);
+    const c = champNom();
+    poserValeur(c, identite.nom); poserValeur(c, s.nom); poserValeur(c, identite.nomGoogle);
+    // La spécialité gardée est la sienne : elle ne va pas à un collègue.
+    if (c && monNom() && motsTries(c.value) !== motsTries(monNom())) return;
     const sp = champActif('[data-specialite]');
     poserValeur(sp, s.specialite); poserValeur(sp, identite.specialite);
   }
   function retenirSaisie() {
     const n = champNom(), sp = champActif('[data-specialite]');
     if (!identite || !n || !n.value.trim()) return;
+    // Pointer pour un collègue ne change pas son propre nom.
+    if (monNom() && motsTries(monNom()) !== motsTries(n.value)) return;
     try { localStorage.setItem(CLE_SOUVENIR, JSON.stringify({ email: identite.email, nom: n.value, specialite: sp ? sp.value : '' })); } catch (e) { /* sans mémoire */ }
   }
   function mesEnvois() { return identite ? file.filter(x => x.email === identite.email) : []; }
@@ -297,7 +309,7 @@
     // Champs du formulaire au moment du clic (classe, spécialité…) pour remplir la ligne ESG.
     const reponses = {};
     new FormData(document.getElementById('formulaire')).forEach((v, k) => reponses[k] = v);
-    const charge = { type: 'action', direct: !!direct, complet: !!immediat && !direct, idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
+    const charge = { type: 'action', direct: !!direct, complet: !!immediat && !direct, idEnvoi: idEnvoi, formulaire: idFormulaire, lieu: idLieu, enseignant: c ? c.value.trim() : '', pointeur: monNom(), question: question, choix: choix, ferme: ferme, heure: new Date().toISOString(), justification: justification || '', position: position, reponses: reponses };
     const suivi = mettreEnFile(charge);
     suivi.then(() => { if (immediat) { prevenirClasseur(); verrouiller(choix + ' : c\'est enregistré.'); } })
       .catch(e => { signalerErreur('Action refusée : ' + e.message); if (immediat) { envoiDirectEnCours = false; chargerEtatSeance(); } });
@@ -318,27 +330,61 @@
   }
 
   let envoiDirectEnCours = false;
+  // Pendant la recherche de la séance, les boutons restent gris : pas de deuxième entrée par erreur.
+  let lectureSeance = false;
+  let ailleurs = null;   // séance encore ouverte dans une autre salle
+  function bloqueAilleurs() { return !!ailleurs && Date.parse(ailleurs.fermeture) > Date.now(); }
+  function attendreSeance(oui) {
+    lectureSeance = oui;
+    if (oui) document.getElementById('etatSeance').textContent = '⏳ Recherche de votre séance…';
+    else montrerSeance();
+    blocsBoutons.forEach(b => b.majBoutons());
+    majJustification();
+  }
+  function montrerSeance() {
+    const b = blocActif(), s = b && b.seance;
+    const zone = document.getElementById('etatSeance');
+    const hm = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const autre = b && !b.direct && identite && bloqueAilleurs() && !s.ouverte;
+    zone.className = autre ? 'erreur' : 'message';
+    if (autre) {
+      zone.textContent = '⛔ Séance encore ouverte en ' + ailleurs.salle + ' depuis ' + hm(ailleurs.heure) + '. Allez y pointer la sortie, ou attendez la fermeture automatique à ' + hm(ailleurs.fermeture) + '.';
+      return;
+    }
+    zone.textContent = s && s.ouverte && identite && !b.direct
+      ? '🟢 Séance ouverte depuis ' + hm(s.entreeLe) + '. Tout est rempli : touchez votre bouton.' : '';
+  }
+  function appliquerActions(actions) {
+    (actions || []).forEach(a => {
+      const bloc = blocsBoutons.find(b => b.question === a.question);
+      if (!bloc) return;
+      const k = bloc.libelles.indexOf(a.choix);
+      if (k >= 0) bloc.appliquer(k, a.heure);
+      reprendreReponses(a);
+    });
+  }
+  let demandeSeance = 0;
   async function chargerEtatSeance() {
     preremplir();
     const c = champNom();
     const nom = c ? c.value.trim() : '';
+    const numero = ++demandeSeance;
     blocsBoutons.forEach(b => b.reinit());
     if ((nom || !c) && identite) {
+      attendreSeance(true);
+      let actions = [];
+      ailleurs = null;
       try {
         // Le nom part dans le corps de la requête, jamais dans l'adresse.
         const r = await fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'etat', phase: enFormation() ? 'formation' : '', formulaire: idFormulaire, lieu: idLieu, enseignant: nom, ...preuve() }) });
         const rep = await r.json();
-        (rep.actions || []).forEach(a => {
-          const bloc = blocsBoutons.find(b => b.question === a.question);
-          if (!bloc) return;
-          const k = bloc.libelles.indexOf(a.choix);
-          if (k >= 0) bloc.appliquer(k, a.heure);
-          reprendreReponses(a);
-        });
+        actions = rep.actions || [];
+        if (numero === demandeSeance) ailleurs = rep.ailleurs || null;
       } catch (e) { /* hors ligne : les boutons repartent de zéro */ }
+      if (numero !== demandeSeance) return;   // un autre nom a été choisi entre-temps
+      appliquerActions(actions);
     }
-    blocsBoutons.forEach(b => b.majBoutons());
-    majJustification();
+    attendreSeance(false);
   }
 
   function connexionRecue(resp) {
@@ -354,19 +400,30 @@
 
   function chargerProfil() {
     const moi = identite;
-    return fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'profil', formulaire: idFormulaire }, preuve())) })
+    attendreSeance(true);
+    return fetch(URL_CONFIGURATION, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'profil', phase: enFormation() ? 'formation' : '', formulaire: idFormulaire, lieu: idLieu, enseignant: (champNom() || {}).value || '' }, preuve())) })
       .then(r => r.json()).then(rep => {
         if (identite !== moi) return;   // compte changé ou page verrouillée entre-temps
-        if (!rep.ok) { oublierSession(); demanderGoogle(rep.erreur || 'Connexion refusée.'); return; }
+        if (!rep.ok) { attendreSeance(false); oublierSession(); demanderGoogle(rep.erreur || 'Connexion refusée.'); return; }
         garderSession(moi.email, rep.session);
         moi.grade = /^[AB]$/.test(rep.grade || '') ? rep.grade : '';
-        moi.nom = rep.nom || ''; moi.specialite = rep.specialite || '';
+        moi.nom = rep.nom || ''; moi.nomGoogle = rep.nomGoogle || ''; moi.specialite = rep.specialite || '';
         preremplir();
         // Les envois restés en attente partent d'abord, puis on lit l'état des boutons.
-        viderFile().then(() => { if (identite === moi && !journal.length) chargerEtatSeance(); });
+        const avant = mesEnvois().length, c = champNom(), nomVu = c ? c.value : '';
+        viderFile().then(() => {
+          if (identite !== moi || journal.length) return attendreSeance(false);
+          // La séance est arrivée avec le profil : pas de deuxième demande, sauf si un envoi vient de partir.
+          if (!rep.actions || avant || (nomVu && rep.nom && motsTries(nomVu) !== motsTries(rep.nom))) return chargerEtatSeance();
+          blocsBoutons.forEach(b => b.reinit());
+          ailleurs = rep.ailleurs || null;
+          appliquerActions(rep.actions);
+          attendreSeance(false);
+        });
       }).catch(() => {
         if (identite !== moi) return;
         // Téléphone déjà reconnu : une coupure de réseau ne le déconnecte pas.
+        attendreSeance(false);
         if (moi.session) { viderFile(); return; }
         identite = null; demanderGoogle('Connexion impossible, réessayez.');
       });
@@ -409,6 +466,7 @@
     document.getElementById('titreLieu').textContent = texte || 'Merci, à bientôt';
     document.getElementById('btnPosition').classList.add('masque');
     document.getElementById('aidePosition').classList.add('masque');
+    document.getElementById('btnContinuer').classList.add('masque');
     const etat = document.getElementById('etatPosition');
     etat.className = ''; etat.textContent = 'Pour une nouvelle action, scannez à nouveau le QR code du lieu.';
   }
@@ -509,7 +567,12 @@
     zone.addEventListener('change', e => {
       if (e.target.dataset && e.target.dataset.grade) { try { localStorage.setItem(CLE_GRADE, e.target.value); } catch (err) { /* sans mémoire */ } }
       if (e.target.dataset && e.target.dataset.aiguille) { choisirSuite(+e.target.dataset.aiguille, +e.target.dataset.option); chargerEtatSeance(); }
-      else if (e.target.dataset && e.target.dataset.nom) chargerEtatSeance();
+      else if (e.target.dataset && e.target.dataset.nom) {
+        // Autre enseignant : on enlève la classe, la spécialité et l'heure du précédent.
+        const partie = e.target.closest('fieldset');
+        partie.querySelectorAll('select').forEach(x => { if (x !== e.target) x.value = ''; });
+        chargerEtatSeance();
+      }
       else { blocsBoutons.forEach(b => b.majBoutons()); majJustification(); }
     });
     // v0.2.2 : lit « elements » (éditeur v0.3) et garde « questions » (anciennes versions).
@@ -579,13 +642,14 @@
           // Présence : seulement pour les cours de 3, 4 ou 5 heures.
           if (!enFormation() && /pr[ée]sence/i.test(libelles[k] || '') && heuresPrevues() < 3) return false;
           // Entrée : heure obligatoire ; possible si aucune entrée ouverte, ou une fois la durée prévue écoulée.
-          if (envoiDirectEnCours || gradeChoisi() === '?') return false;
+          if (envoiDirectEnCours || lectureSeance || gradeChoisi() === '?') return false;
           // Grade B : Pause et Reprise restent grises.
           if ((r === 'pause' || r === 'reprise') && gradeChoisi() === 'B') return false;
           // Sans question « Heure prévue » (administration) : une arrivée par jour, tant que le départ n'est pas pointé.
           if (r === 'ouvre' && !champActif('[data-heure]')) return !seance.ouverte || new Date(seance.entreeLe).toDateString() !== new Date().toDateString();
           if (r === 'pause') return seance.ouverte && !seance.faits[k];
           if (r === 'reprise') return seance.ouverte && !seance.faits[k] && !!seance.faits[roles.indexOf('pause')];
+          if (r === 'ouvre' && bloqueAilleurs()) return false;
           if (r === 'ouvre') return heuresPrevues() > 0 && (!seance.ouverte || (d > 0 && minutesEcoulees(seance) >= d));
           // Sortie : possible après le tiers du cours.
           if (r === 'ferme') return sortieAutorisee(seance);
@@ -699,8 +763,32 @@
     }
   }
 
+  // Au-delà de cette erreur, le téléphone donne seulement une position approximative.
+  const IMPRECISION_MAX_M = 100;
+  let derniereMesure = null;
+  function aiderPrecision() {
+    const etat = document.getElementById('etatPosition');
+    const m = Math.round(derniereMesure.coords.accuracy);
+    const iphone = /iPhone|iPad/i.test(navigator.userAgent);
+    etat.className = 'erreur';
+    etat.textContent = 'Position trop imprécise (à ' + (m < 1000 ? m + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km') + ' près). ' + (iphone
+      ? 'Ouvrez Réglages > Confidentialité et sécurité > Service de localisation, choisissez votre navigateur et activez « Position exacte ». Puis revenez ici et réessayez.'
+      : 'Ouvrez Paramètres > Applications > votre navigateur > Autorisations > Position et activez « Utiliser la position exacte ». Puis revenez ici et réessayez.');
+    document.getElementById('btnPosition').textContent = 'Réessayer 🔄';
+    document.getElementById('btnContinuer').classList.remove('masque');
+  }
+  function continuerImprecis() { if (derniereMesure) ouvrirFormulaire(); }
+  function ouvrirFormulaire() {
+    const p = derniereMesure.coords;
+    position = { lat: p.latitude, lng: p.longitude, precision: Math.round(p.accuracy) };
+    document.getElementById('ecranPosition').classList.add('masque');
+    document.getElementById('ecranFormulaire').classList.remove('masque');
+    if (!identite) afficherBoutonGoogle();
+  }
+
   function capturerPosition() {
     if (document.getElementById('btnPosition').disabled) return;
+    document.getElementById('btnContinuer').classList.add('masque');
     const bouton = document.getElementById('btnPosition');
     const etat = document.getElementById('etatPosition');
     if (!navigator.geolocation) { etat.textContent = 'Géolocalisation indisponible sur cet appareil.'; etat.className = 'erreur'; return; }
@@ -715,10 +803,9 @@
     setTimeout(() => {
       navigator.geolocation.clearWatch(suivi);
       if (!meilleure) { etat.textContent = 'Position introuvable, réessayez.'; etat.className = 'erreur'; bouton.disabled = false; return; }
-      position = { lat: meilleure.coords.latitude, lng: meilleure.coords.longitude, precision: Math.round(meilleure.coords.accuracy) };
-      document.getElementById('ecranPosition').classList.add('masque');
-      document.getElementById('ecranFormulaire').classList.remove('masque');
-      if (!identite) afficherBoutonGoogle();
+      derniereMesure = meilleure;
+      if (meilleure.coords.accuracy > IMPRECISION_MAX_M) { aiderPrecision(); bouton.disabled = false; return; }
+      ouvrirFormulaire();
     }, 6000);
   }
 
@@ -762,7 +849,7 @@
   }
 
   // Les délais (heures, tiers du cours) se réévaluent toutes les 30 secondes, même sans clic.
-  setInterval(() => blocsBoutons.forEach(b => b.majBoutons()), 30000);
+  setInterval(() => { blocsBoutons.forEach(b => b.majBoutons()); if (!lectureSeance && !envoiDirectEnCours) montrerSeance(); }, 30000);
 
   charger();
 </script>
