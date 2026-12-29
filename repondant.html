@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Version : v0.2.24-test -->
-<title>Formulaire WT – Répondant v0.2.24-test</title>
+<!-- Version : v0.2.25-test -->
+<title>Formulaire WT – Répondant v0.2.25-test</title>
 <style>
   body { margin: 0; background: #f4f6f5; font-family: Roboto, Arial, sans-serif; color: #222; }
   .conteneur { max-width: 640px; margin: 0 auto; padding: 12px; }
@@ -69,6 +69,9 @@
       <p id="etatEnvoi" class="erreur"></p>
     </form>
   </div>
+
+  <!-- Mon cumul : ouvert à tout moment, sans position et sans pointage. -->
+  <a id="lienEspace" class="masque" href="espace.html" style="display:block;text-align:center;padding:13px;border:1px solid #1a5c2e;border-radius:8px;background:#fff;color:#1a5c2e;font-weight:600;text-decoration:none">📊 Mon cumul (sans pointer)</a>
 
   <div class="pied">
     <div id="piedEntite"></div>
@@ -548,6 +551,9 @@
   }
 
   function appliquerConfig() {
+    // Espace enseignant (v0.2.25) : même connexion, ses heures seulement.
+    const lien = document.getElementById('lienEspace');
+    lien.href = 'espace.html?f=' + encodeURIComponent(idFormulaire); lien.classList.remove('masque');
     const pr = config.presentation || {};
     document.body.style.fontFamily = pr.police || 'Roboto, Arial, sans-serif';
     chargerBanniere(pr.banniere);
